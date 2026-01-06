@@ -1,0 +1,14 @@
+INSTRUCTIONS FOR ADDING YOUR COMPANY LOGO:
+
+1. Add your company logo image file to this folder (assets/images/)
+2. Supported formats: PNG, JPG, JPEG, SVG
+3. Recommended naming: "company_logo.png" or "jayco_logo.png"
+4. Recommended size: 512x512 pixels for best quality across all screens
+5. Make sure the logo has a transparent background (PNG format) for best results
+
+Examples:
+- assets/images/company_logo.png
+- assets/images/jayco_logo.png
+- assets/images/logo.png
+
+After adding your logo file, update the logoPath variable in the logo widget helper.
