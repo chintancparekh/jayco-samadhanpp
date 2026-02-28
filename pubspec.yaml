@@ -10,11 +10,35 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.2
+  firebase_core: ^3.0.0
+  firebase_auth: ^5.0.0
+  firebase_storage: ^12.0.0
   supabase_flutter: ^2.3.4
   google_fonts: ^6.1.0
   flutter_svg: ^2.0.9
   lottie: ^3.1.2
   shared_preferences: ^2.3.2
+  # Camera and Image functionality
+  image_picker: ^1.0.8
+  path_provider: ^2.1.4
+  image: ^4.1.7
+  # File picker for documents
+  file_picker: ^8.1.2
+  # Permissions
+  permission_handler: ^11.3.1
+  # CAPTCHA
+  flutter_captcha: 1.0.0
+  # Networking and API
+  http: ^1.2.1
+  dio: ^5.4.3+1
+  # Billing
+  in_app_purchase: ^3.1.13
+  # Contacts and SMS
+  url_launcher: ^6.3.2
+  # Sharing functionality
+  share_plus: ^10.0.3
+  # Path utilities
+  path: ^1.9.0
 
 dev_dependencies:
   flutter_test:

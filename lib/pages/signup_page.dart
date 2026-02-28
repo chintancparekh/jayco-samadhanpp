@@ -63,12 +63,25 @@ class _SignUpPageState extends State<SignUpPage> {
         gstNumber: _gstNumberController.text.trim(),
       );
 
-      if (response.user != null && mounted) {
-        _showSuccessMessage(
-            'Business account created successfully! Please check your email for verification.');
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const HomePage()),
-        );
+      if (response.error != null) {
+        if (mounted) {
+          _showErrorMessage(response.error!);
+        }
+      } else if (response.user != null && mounted) {
+        // Sign out immediately after signup so user has to login
+        await AuthService.signOut();
+
+        // Show success message
+        _showSuccessMessage('Account created successfully! Please log in.');
+
+        // Navigate to login page
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) {
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => const LoginPage()),
+            );
+          }
+        });
       }
     } catch (error) {
       if (mounted) {
@@ -78,6 +91,8 @@ class _SignUpPageState extends State<SignUpPage> {
       if (mounted) setState(() => _isLoading = false);
     }
   }
+
+  // Removed _showEmailConfirmationDialog as email confirmation is no longer required.
 
   void _showErrorMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(

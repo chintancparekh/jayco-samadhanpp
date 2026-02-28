@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "871347780338",
+    "project_id": "jayco-b7819",
+    "storage_bucket": "jayco-b7819.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:871347780338:android:05ffcc7fc90d5f8e6eae6b",
+        "android_client_info": {
+          "package_name": "com.example.jayco"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC1sdRtu-rg7p1PxZvc_5vbk7sn9x2uNb4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

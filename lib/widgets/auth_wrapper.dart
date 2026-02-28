@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auth_service.dart';
+import '../services/permission_service.dart';
 import '../pages/login_page.dart';
 import '../pages/home_page.dart';
 import '../pages/onboarding_screen.dart';
@@ -16,6 +17,7 @@ class AuthWrapper extends StatefulWidget {
 class _AuthWrapperState extends State<AuthWrapper> {
   bool _isFirstTime = true;
   bool _isCheckingFirstTime = true;
+  bool _hasRequestedPermissions = false;
 
   @override
   void initState() {
@@ -26,9 +28,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
   Future<void> _checkFirstTime() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-
-      // FOR TESTING: Uncomment the line below to always show onboarding
-      await prefs.remove('hasSeenOnboarding');
 
       final hasSeenOnboarding = prefs.getBool('hasSeenOnboarding') ?? false;
 
@@ -42,6 +41,17 @@ class _AuthWrapperState extends State<AuthWrapper> {
         _isFirstTime = true;
         _isCheckingFirstTime = false;
       });
+    }
+  }
+
+  Future<void> _requestPermissionsIfNeeded() async {
+    if (!_hasRequestedPermissions) {
+      _hasRequestedPermissions = true;
+      // Wait a bit for the UI to settle before showing permission dialogs
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (mounted) {
+        await PermissionService.requestPermissionsOnStartup(context);
+      }
     }
   }
 
@@ -109,8 +119,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
 
     // Show auth flow for returning users
-    return StreamBuilder<AuthState>(
-      stream: AuthService.authStateChanges,
+    return StreamBuilder<User?>(
+      stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, snapshot) {
         // Show loading while checking auth state
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -152,8 +162,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
         }
 
         // Check if user is authenticated
-        final session = snapshot.data?.session;
-        if (session != null) {
+        if (snapshot.hasData && snapshot.data != null) {
+          // Request permissions for authenticated users
+          _requestPermissionsIfNeeded();
           return const HomePage();
         } else {
           return const LoginPage();

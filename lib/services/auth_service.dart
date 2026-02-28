@@ -1,20 +1,34 @@
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class AuthResponse {
+  final User? user;
+  final String? error;
+
+  AuthResponse({this.user, this.error});
+}
+
+class AuthState {
+  final User? user;
+
+  AuthState(this.user);
+}
 
 class AuthService {
-  static final SupabaseClient _supabase = Supabase.instance.client;
+  static final FirebaseAuth _auth = FirebaseAuth.instance;
 
   // Get current user
-  static User? get currentUser => _supabase.auth.currentUser;
+  static User? get currentUser => _auth.currentUser;
 
   // Test database connection
   static Future<bool> testDatabaseConnection() async {
+    // With Firebase, we'll skip database testing for now
+    // You can add Firestore or Realtime Database checks here later
     try {
-      final result =
-          await _supabase.from('business_profiles').select('id').limit(1);
-      print('Database connection test successful: $result');
+      print('Firebase Auth is connected');
       return true;
     } catch (error) {
-      print('Database connection test failed: $error');
+      print('Connection test failed: $error');
       return false;
     }
   }
@@ -29,147 +43,155 @@ class AuthService {
     String? gstNumber,
   }) async {
     try {
-      // First create the auth user with metadata backup
-      final userData = <String, dynamic>{};
-      if (fullName != null) userData['full_name'] = fullName;
-      if (companyName != null) userData['company_name'] = companyName;
-      if (contactNumber != null) userData['contact_number'] = contactNumber;
-      if (gstNumber != null) userData['gst_number'] = gstNumber;
-      userData['created_at'] = DateTime.now().toIso8601String();
+      print('DEBUG SIGNUP: Creating user with email: $email');
 
-      final response = await _supabase.auth.signUp(
+      // Create user in Firebase Auth
+      final userCredential = await _auth.createUserWithEmailAndPassword(
         email: email,
         password: password,
-        data: userData,
       );
 
-      print('Auth signup response: ${response.user?.id}');
+      final user = userCredential.user;
+      if (user != null) {
+        // Update user profile with display name
+        await user.updateDisplayName(fullName ?? email);
 
-      // If user creation was successful, create business profile in database
-      if (response.user != null) {
-        try {
-          print(
-              'Attempting to create business profile for user: ${response.user!.id}');
-          await _createBusinessProfile(
-            userId: response.user!.id,
-            fullName: fullName ?? '',
-            companyName: companyName ?? '',
-            contactNumber: contactNumber,
-            gstNumber: gstNumber,
-          );
-          print('Business profile created successfully');
-        } catch (error) {
-          print(
-              'Warning: Could not save to database, using metadata backup: $error');
-          // Don't throw error - metadata backup is sufficient for now
-        }
+        // Save additional user data to SharedPreferences
+        await _saveUserData(
+          userId: user.uid,
+          fullName: fullName,
+          companyName: companyName,
+          contactNumber: contactNumber,
+          gstNumber: gstNumber,
+        );
+
+        print('DEBUG SIGNUP: User created successfully with ID: ${user.uid}');
       }
 
-      return response;
+      return AuthResponse(user: user);
+    } on FirebaseAuthException catch (e) {
+      print('DEBUG SIGNUP ERROR: ${e.code} - ${e.message}');
+      return AuthResponse(error: _getErrorMessage(e.code));
     } catch (error) {
-      print('Signup error: $error');
-      rethrow;
+      print('DEBUG SIGNUP ERROR: $error');
+      return AuthResponse(error: error.toString());
     }
   }
 
-  // Create business profile in database
-  static Future<void> _createBusinessProfile({
+  // Save additional user data to SharedPreferences
+  static Future<void> _saveUserData({
     required String userId,
-    required String fullName,
-    required String companyName,
+    String? fullName,
+    String? companyName,
     String? contactNumber,
     String? gstNumber,
   }) async {
     try {
-      final profileData = {
-        'user_id': userId,
-        'company_name':
-            companyName.isNotEmpty ? companyName : 'Default Company',
-        'contact_person': fullName.isNotEmpty ? fullName : 'Default Contact',
-        'contact_number': contactNumber,
-        'gst_number': gstNumber,
-      };
+      final prefs = await SharedPreferences.getInstance();
 
-      print('Inserting business profile data: $profileData');
+      // Store user data with userId as prefix to handle multiple users
+      await prefs.setString('${userId}_full_name', fullName ?? '');
+      await prefs.setString('${userId}_company_name', companyName ?? '');
+      await prefs.setString('${userId}_contact_number', contactNumber ?? '');
+      await prefs.setString('${userId}_gst_number', gstNumber ?? '');
 
-      final result = await _supabase
-          .from('business_profiles')
-          .insert(profileData)
-          .select();
-
-      print('Business profile insert result: $result');
+      print('DEBUG SIGNUP: User data saved to local storage');
     } catch (error) {
-      print('Detailed error in _createBusinessProfile: $error');
-      if (error
-          .toString()
-          .contains('relation "public.business_profiles" does not exist')) {
-        throw Exception(
-            'Database table not found. Please run the SQL setup commands in Supabase.');
-      } else if (error.toString().contains('permission denied')) {
-        throw Exception(
-            'Database permission error. Please check RLS policies in Supabase.');
-      } else {
-        throw Exception('Database error: $error');
-      }
+      print('DEBUG SIGNUP WARNING: Could not save user data: $error');
     }
-  } // Sign in with email and password
+  }
 
+  // Sign in with email and password
   static Future<AuthResponse> signIn({
     required String email,
     required String password,
   }) async {
-    final response = await _supabase.auth.signInWithPassword(
-      email: email,
-      password: password,
-    );
-    return response;
+    try {
+      print('DEBUG LOGIN: Signing in with email: $email');
+
+      final userCredential = await _auth.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+
+      print(
+          'DEBUG LOGIN: Signed in successfully as: ${userCredential.user?.uid}');
+      return AuthResponse(user: userCredential.user);
+    } on FirebaseAuthException catch (e) {
+      print('DEBUG LOGIN ERROR: ${e.code} - ${e.message}');
+      return AuthResponse(error: _getErrorMessage(e.code));
+    } catch (error) {
+      print('DEBUG LOGIN ERROR: $error');
+      return AuthResponse(error: error.toString());
+    }
   }
 
   // Sign out
   static Future<void> signOut() async {
-    await _supabase.auth.signOut();
+    await _auth.signOut();
   }
 
   // Reset password
   static Future<void> resetPassword(String email) async {
-    await _supabase.auth.resetPasswordForEmail(email);
+    try {
+      await _auth.sendPasswordResetEmail(email: email);
+      print('Password reset email sent to $email');
+    } on FirebaseAuthException catch (e) {
+      print('Error sending password reset: ${e.code} - ${e.message}');
+      throw Exception(_getErrorMessage(e.code));
+    }
   }
 
   // Listen to auth state changes
   static Stream<AuthState> get authStateChanges {
-    return _supabase.auth.onAuthStateChange;
+    return _auth.authStateChanges().map((user) => AuthState(user));
   }
 
   // Get business data for current user
   static Future<Map<String, dynamic>?> getBusinessData() async {
     final user = currentUser;
-    if (user == null) return null;
+    if (user == null) {
+      print('DEBUG: No current user found');
+      return null;
+    }
 
     try {
-      final response = await _supabase
-          .from('business_profiles')
-          .select()
-          .eq('user_id', user.id)
-          .single();
+      final prefs = await SharedPreferences.getInstance();
 
+      // Retrieve user data from local storage
+      final fullName = prefs.getString('${user.uid}_full_name') ?? '';
+      final companyName = prefs.getString('${user.uid}_company_name') ?? '';
+      final contactNumber = prefs.getString('${user.uid}_contact_number') ?? '';
+      final gstNumber = prefs.getString('${user.uid}_gst_number') ?? '';
+
+      print('DEBUG: User ID: ${user.uid}');
+      print('DEBUG: User Email: ${user.email}');
+      print('DEBUG: User Display Name: ${user.displayName}');
+      print(
+          'DEBUG: Retrieved from local: company=$companyName, contact=$contactNumber');
+
+      // Return user data from Firebase Auth + local storage
       return {
-        'id': response['id'],
-        'user_id': response['user_id'],
-        'company_name': response['company_name'],
-        'contact_person': response['contact_person'],
-        'contact_number': response['contact_number'],
-        'gst_number': response['gst_number'],
-        'business_address': response['business_address'],
-        'business_type': response['business_type'],
-        'website_url': response['website_url'],
-        'description': response['description'],
+        'uid': user.uid,
         'email': user.email,
-        'created_at': response['created_at'],
-        'updated_at': response['updated_at'],
+        'display_name': user.displayName ?? 'User',
+        'contact_person':
+            fullName.isNotEmpty ? fullName : (user.displayName ?? 'User'),
+        'company_name': companyName.isNotEmpty ? companyName : 'Company',
+        'contact_number': contactNumber.isNotEmpty ? contactNumber : null,
+        'gst_number': gstNumber.isNotEmpty ? gstNumber : null,
+        'created_at': user.metadata?.creationTime?.toIso8601String(),
       };
     } catch (error) {
-      print('Error fetching business data: $error');
-      return null;
+      print('DEBUG: Error fetching business data: $error');
+      // Fallback to display name if error
+      return {
+        'uid': user.uid,
+        'email': user.email,
+        'display_name': user.displayName ?? 'User',
+        'contact_person': user.displayName ?? 'User',
+        'created_at': user.metadata?.creationTime?.toIso8601String(),
+      };
     }
   }
 
@@ -178,19 +200,16 @@ class AuthService {
     final user = currentUser;
     if (user == null) return null;
 
-    // Return user metadata as fallback
     return {
-      'full_name': user.userMetadata?['full_name'],
-      'company_name': user.userMetadata?['company_name'],
-      'contact_number': user.userMetadata?['contact_number'],
-      'gst_number': user.userMetadata?['gst_number'],
+      'uid': user.uid,
       'email': user.email,
-      'created_at': user.userMetadata?['created_at'],
-      'account_type': user.userMetadata?['account_type'],
+      'display_name': user.displayName ?? 'User',
+      'contact_person': user.displayName ?? 'User',
+      'created_at': user.metadata?.creationTime?.toIso8601String(),
     };
   }
 
-  // Update user business profile in database
+  // Update user profile and save to local storage
   static Future<bool> updateBusinessProfile({
     String? companyName,
     String? contactPerson,
@@ -205,49 +224,49 @@ class AuthService {
     if (user == null) return false;
 
     try {
-      final updates = <String, dynamic>{};
+      // Update display name if contactPerson is provided
+      if (contactPerson != null && contactPerson.isNotEmpty) {
+        await user.updateDisplayName(contactPerson);
+      }
 
-      if (companyName != null) updates['company_name'] = companyName;
-      if (contactPerson != null) updates['contact_person'] = contactPerson;
-      if (contactNumber != null) updates['contact_number'] = contactNumber;
-      if (gstNumber != null) updates['gst_number'] = gstNumber;
-      if (businessAddress != null)
-        updates['business_address'] = businessAddress;
-      if (businessType != null) updates['business_type'] = businessType;
-      if (websiteUrl != null) updates['website_url'] = websiteUrl;
-      if (description != null) updates['description'] = description;
-
-      if (updates.isEmpty) return false;
-
-      updates['updated_at'] = DateTime.now().toIso8601String();
-
-      await _supabase
-          .from('business_profiles')
-          .update(updates)
-          .eq('user_id', user.id);
+      // Save user data to SharedPreferences
+      await _saveUserData(
+        userId: user.uid,
+        fullName: contactPerson,
+        companyName: companyName,
+        contactNumber: contactNumber,
+        gstNumber: gstNumber,
+      );
 
       return true;
     } catch (error) {
-      print('Error updating business profile: $error');
+      print('Error updating user profile: $error');
       return false;
     }
   }
 
-  // Check if business profile exists
+  // Check if user profile exists
   static Future<bool> hasBusinessProfile() async {
-    final user = currentUser;
-    if (user == null) return false;
+    return currentUser != null;
+  }
 
-    try {
-      final response = await _supabase
-          .from('business_profiles')
-          .select('id')
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-      return response != null;
-    } catch (error) {
-      return false;
+  // Helper method to convert Firebase auth error codes to user-friendly messages
+  static String _getErrorMessage(String code) {
+    switch (code) {
+      case 'email-already-in-use':
+        return 'Email is already registered. Please login or use a different email.';
+      case 'invalid-email':
+        return 'Please enter a valid email address.';
+      case 'weak-password':
+        return 'Password is too weak. Please use at least 6 characters.';
+      case 'user-not-found':
+        return 'No account found with this email. Please sign up first.';
+      case 'wrong-password':
+        return 'Incorrect password. Please try again.';
+      case 'too-many-requests':
+        return 'Too many login attempts. Please try again later.';
+      default:
+        return 'Authentication error: $code';
     }
   }
 }

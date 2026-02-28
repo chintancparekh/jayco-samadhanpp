@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/auth_service.dart';
+import '../services/captcha_service.dart';
 import '../widgets/app_logo.dart';
+import '../widgets/captcha_widget.dart';
 import '../theme/app_theme.dart';
 import 'signup_page.dart';
 import 'home_page.dart';
@@ -21,6 +23,57 @@ class _LoginPageState extends State<LoginPage> {
   bool _obscurePassword = true;
   bool _rememberMe = false;
 
+  // CAPTCHA related variables
+  bool _showCaptcha = false;
+  String? _captchaQuestion;
+  String _captchaAnswer = '';
+  String? _captchaErrorMessage;
+  String _correctAnswer = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _checkCaptchaRequirement();
+  }
+
+  void _checkCaptchaRequirement() async {
+    final shouldShowCaptcha = await CaptchaService.shouldShowCaptcha();
+    final isLocked = await CaptchaService.isLocked();
+
+    if (isLocked) {
+      final lockDuration = await CaptchaService.getLockDuration();
+      _showLockoutMessage(lockDuration);
+    } else if (shouldShowCaptcha) {
+      _generateCaptcha();
+    }
+  }
+
+  void _generateCaptcha() async {
+    final captcha = CaptchaService.generateCaptcha();
+    setState(() {
+      _showCaptcha = true;
+      _captchaQuestion = captcha['question'];
+      _correctAnswer = captcha['answer'];
+      _captchaAnswer = '';
+      _captchaErrorMessage = null;
+    });
+  }
+
+  void _showLockoutMessage(int remainingMinutes) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Account temporarily locked due to multiple failed attempts. '
+          'Please try again in $remainingMinutes minute${remainingMinutes > 1 ? 's' : ''}.',
+        ),
+        backgroundColor: Colors.red[400],
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _emailController.dispose();
@@ -31,6 +84,24 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _signIn() async {
     if (!_formKey.currentState!.validate()) return;
 
+    // Check if account is locked
+    if (await CaptchaService.isLocked()) {
+      final lockDuration = await CaptchaService.getLockDuration();
+      _showLockoutMessage(lockDuration);
+      return;
+    }
+
+    // Validate CAPTCHA if shown
+    if (_showCaptcha) {
+      if (_captchaAnswer.trim().isEmpty ||
+          !CaptchaService.validateCaptcha(_captchaAnswer, _correctAnswer)) {
+        setState(() {
+          _captchaErrorMessage = 'Incorrect CAPTCHA. Please try again.';
+        });
+        return;
+      }
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -39,35 +110,74 @@ class _LoginPageState extends State<LoginPage> {
         password: _passwordController.text,
       );
 
-      if (response.user != null && mounted) {
+      if (response.error != null) {
+        // Login failed
+        if (mounted) {
+          // Increment attempt count on failed login
+          await CaptchaService.incrementAttempts();
+
+          // Check if we need to show CAPTCHA or lock account
+          final shouldShowCaptcha = await CaptchaService.shouldShowCaptcha();
+          final isLocked = await CaptchaService.isLocked();
+
+          if (isLocked) {
+            final lockDuration = await CaptchaService.getLockDuration();
+            _showLockoutMessage(lockDuration);
+          } else if (shouldShowCaptcha && !_showCaptcha) {
+            _generateCaptcha();
+          } else if (_showCaptcha) {
+            // Generate new CAPTCHA for next attempt
+            _generateCaptcha();
+          }
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(response.error!),
+              backgroundColor: Colors.red[400],
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10)),
+            ),
+          );
+        }
+      } else if (response.user != null && mounted) {
+        // Login successful
+        // Reset attempt count on successful login
+        await CaptchaService.resetAttempts();
+
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const HomePage()),
         );
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Login failed: ${error.toString()}'),
-            backgroundColor: Colors.red[400],
-            behavior: SnackBarBehavior.floating,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-        );
+        _showErrorMessage('Login error: ${error.toString()}');
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
+  void _showErrorMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red[400],
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final isDesktop = size.width > 800;
+    // Always use light theme for login page
+    const bgColor = Color(0xFFFAFAFA); // Light grey background
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: bgColor,
       body: SafeArea(
         child: isDesktop ? _buildDesktopLayout() : _buildMobileLayout(),
       ),
@@ -137,16 +247,28 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Widget _buildMobileLayout() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        children: [
-          const SizedBox(height: 60),
-          _buildHeader(),
-          const SizedBox(height: 48),
-          _buildLoginForm(),
-        ],
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: constraints.maxHeight,
+            ),
+            child: IntrinsicHeight(
+              child: Column(
+                children: [
+                  const SizedBox(height: 40),
+                  _buildHeader(),
+                  const SizedBox(height: 32),
+                  _buildLoginForm(),
+                  const SizedBox(height: 20),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -156,7 +278,7 @@ class _LoginPageState extends State<LoginPage> {
         const AppLogoLarge(),
         const SizedBox(height: 24),
         Text(
-          'Sign in to Jaycosafety',
+          'Sign in to Jaycosafety           ',
           style: GoogleFonts.inter(
             fontSize: 28,
             fontWeight: FontWeight.w600,
@@ -178,7 +300,7 @@ class _LoginPageState extends State<LoginPage> {
   Widget _buildLoginForm() {
     return Container(
       constraints: const BoxConstraints(maxWidth: 400),
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -219,6 +341,21 @@ class _LoginPageState extends State<LoginPage> {
             const SizedBox(height: 8),
             _buildPasswordField(),
             const SizedBox(height: 16),
+
+            // CAPTCHA widget (shown when needed)
+            if (_showCaptcha) ...[
+              CaptchaWidget(
+                question: _captchaQuestion ?? '',
+                onAnswerChanged: (value) {
+                  setState(() {
+                    _captchaAnswer = value;
+                    _captchaErrorMessage = null;
+                  });
+                },
+                errorMessage: _captchaErrorMessage,
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // Remember me and Forgot password
             Row(
