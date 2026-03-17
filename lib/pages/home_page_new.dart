@@ -28,9 +28,9 @@ class _HomePageState extends State<HomePage> {
     if (user != null) {
       setState(() {
         userEmail = user.email;
-        userName = user.userMetadata?['full_name'] ?? 'User';
-        companyName = user.userMetadata?['company_name'] ?? 'Company';
-        gstNumber = user.userMetadata?['gst_number'];
+        userName = user.displayName ?? 'User';
+        companyName = 'Company';
+        gstNumber = null;
       });
     }
   }

@@ -1,29 +1,82 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:firebase_core/firebase_core.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'firebase_options.dart';
+import 'config/supabase_config.dart';
 import 'widgets/auth_wrapper.dart';
 import 'theme/app_theme.dart';
 import 'services/api_service.dart';
+import 'services/auth_service.dart';
 import 'services/billing_service.dart';
 import 'services/theme_service.dart';
 import 'services/notification_service.dart';
 import 'services/translation_service.dart';
+import 'services/local_storage_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize Firebase
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  // Initialize Supabase FIRST (required by document/folder services)
+  try {
+    await Supabase.initialize(
+      url: SupabaseConfig.supabaseUrl,
+      anonKey: SupabaseConfig.supabaseAnonKey,
+    );
 
-  // Initialize services
+    // Ensure a Supabase session exists for RLS/auth.uid()-based policies.
+    if (Supabase.instance.client.auth.currentSession == null) {
+      await Supabase.instance.client.auth.signInAnonymously();
+    }
+  } catch (e) {
+    debugPrint('Supabase initialization warning: $e');
+  }
+
+  // Initialize Firebase
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+
+    // Initialize auth and restore sessions on app startup
+    await AuthService.initializeAuth();
+  } catch (e) {
+    debugPrint('Firebase initialization warning: $e');
+  }
+
+  // Initialize non-critical services without blocking app launch.
   ApiService.initialize();
-  await BillingService.initialize();
-  await ThemeService().initialize();
-  await NotificationService().initialize();
-  await TranslationService().initialize();
+
+  // Initialize local storage for offline functionality
+  try {
+    await LocalStorageService.initialize();
+  } catch (e) {
+    debugPrint('LocalStorage initialization warning: $e');
+  }
+
+  if (!kIsWeb) {
+    try {
+      await BillingService.initialize();
+    } catch (e) {
+      debugPrint('Billing initialization warning: $e');
+    }
+  }
+  try {
+    await ThemeService().initialize();
+  } catch (e) {
+    debugPrint('Theme initialization warning: $e');
+  }
+  try {
+    await NotificationService().initialize();
+  } catch (e) {
+    debugPrint('Notification initialization warning: $e');
+  }
+  try {
+    await TranslationService().initialize();
+  } catch (e) {
+    debugPrint('Translation initialization warning: $e');
+  }
 
   runApp(const MyApp());
 }

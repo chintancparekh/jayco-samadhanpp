@@ -16,7 +16,6 @@ class _ProfilePageState extends State<ProfilePage> {
   String? companyName;
   String? contactNumber;
   String? gstNumber;
-  bool _isLoading = true;
 
   @override
   void initState() {
@@ -24,7 +23,7 @@ class _ProfilePageState extends State<ProfilePage> {
     _loadUserData();
   }
 
-  void _loadUserData() async {
+  Future<void> _loadUserData() async {
     final user = AuthService.currentUser;
     print('DEBUG PROFILE: Current user: ${user?.uid}');
     print('DEBUG PROFILE: User email: ${user?.email}');
@@ -56,15 +55,11 @@ class _ProfilePageState extends State<ProfilePage> {
           contactNumber = null;
           gstNumber = null;
         }
-        _isLoading = false;
       });
 
       print(
           'DEBUG PROFILE: Final values - Name: $userName, Company: $companyName, Contact: $contactNumber, Email: $userEmail');
     } else {
-      setState(() {
-        _isLoading = false;
-      });
       print('DEBUG PROFILE: No user found!');
     }
   }

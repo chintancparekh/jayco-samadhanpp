@@ -19,8 +19,8 @@ class BillingService {
 
   static bool _isAvailable = false;
   static List<ProductDetails> _products = [];
-  static List<PurchaseDetails> _purchases = [];
-  static StreamController<BillingState> _stateController =
+  static final List<PurchaseDetails> _purchases = [];
+  static final StreamController<BillingState> _stateController =
       StreamController.broadcast();
 
   /// Initialize billing service
@@ -76,31 +76,6 @@ class BillingService {
     }
   }
 
-  /// Handle purchase updates
-  static void _onPurchaseUpdate(List<PurchaseDetails> purchaseDetailsList) {
-    for (final PurchaseDetails purchaseDetails in purchaseDetailsList) {
-      switch (purchaseDetails.status) {
-        case PurchaseStatus.pending:
-          _showPendingUI(purchaseDetails);
-          break;
-        case PurchaseStatus.purchased:
-        case PurchaseStatus.restored:
-          _handleSuccessfulPurchase(purchaseDetails);
-          break;
-        case PurchaseStatus.error:
-          _handleError(purchaseDetails);
-          break;
-        case PurchaseStatus.canceled:
-          _handleCancellation(purchaseDetails);
-          break;
-      }
-
-      if (purchaseDetails.pendingCompletePurchase) {
-        _inAppPurchase.completePurchase(purchaseDetails);
-      }
-    }
-  }
-
   /// Purchase a product
   static Future<bool> purchaseProduct(String productId) async {
     if (!_isAvailable) {
@@ -149,67 +124,6 @@ class BillingService {
       await _inAppPurchase.restorePurchases();
     } catch (e) {
       debugPrint('Error restoring purchases: $e');
-    }
-  }
-
-  /// Handle successful purchase
-  static void _handleSuccessfulPurchase(PurchaseDetails purchase) {
-    debugPrint('Purchase successful: ${purchase.productID}');
-
-    // Add to purchases list if not already present
-    final existingIndex = _purchases.indexWhere(
-      (p) => p.productID == purchase.productID,
-    );
-
-    if (existingIndex >= 0) {
-      _purchases[existingIndex] = purchase;
-    } else {
-      _purchases.add(purchase);
-    }
-
-    _stateController.add(BillingState.purchased);
-
-    // TODO: Implement your server-side verification here
-    _verifyPurchase(purchase);
-  }
-
-  /// Handle purchase error
-  static void _handleError(PurchaseDetails purchase) {
-    debugPrint('Purchase error: ${purchase.error}');
-    _stateController.add(BillingState.error);
-  }
-
-  /// Handle purchase cancellation
-  static void _handleCancellation(PurchaseDetails purchase) {
-    debugPrint('Purchase cancelled: ${purchase.productID}');
-    _stateController.add(BillingState.cancelled);
-  }
-
-  /// Show pending UI
-  static void _showPendingUI(PurchaseDetails purchase) {
-    debugPrint('Purchase pending: ${purchase.productID}');
-    _stateController.add(BillingState.pending);
-  }
-
-  /// Verify purchase with server
-  static Future<void> _verifyPurchase(PurchaseDetails purchase) async {
-    try {
-      // TODO: Send purchase details to your server for verification
-      // This should include the purchase token/receipt and user information
-
-      debugPrint('Verifying purchase: ${purchase.productID}');
-
-      // Example API call (implement according to your backend):
-      // final response = await ApiService.post('/verify-purchase', data: {
-      //   'product_id': purchase.productID,
-      //   'purchase_token': purchase.verificationData.serverVerificationData,
-      //   'source': purchase.verificationData.source,
-      // });
-
-      // Handle verification result
-      debugPrint('Purchase verified successfully');
-    } catch (e) {
-      debugPrint('Error verifying purchase: $e');
     }
   }
 

@@ -1,48 +1,53 @@
+import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'auth_service.dart';
 
 class DocumentService {
-  static final FirebaseAuth _auth = FirebaseAuth.instance;
-  static final FirebaseStorage _storage = FirebaseStorage.instance;
+  static final SupabaseClient _supabase = Supabase.instance.client;
 
-  // Upload a document (supports both mobile File and web bytes)
+  // Upload a document using Supabase Storage
   static Future<bool> uploadDocument({
     File? file,
     Uint8List? fileBytes,
     required String fileName,
     required String documentType,
     required String userEmail,
+    String? folderId,
+    String sourceType = 'upload',
   }) async {
     try {
-      final user = _auth.currentUser;
-      if (user == null) {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
         print('Error: No authenticated user');
         return false;
       }
 
-      // Generate unique file path
+      // Generate unique file path for Supabase Storage
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final fileExtension = fileName.split('.').last;
-      final uniqueFileName = '${user.uid}_$timestamp.$fileExtension';
-      final storagePath = 'business_documents/${user.uid}/$uniqueFileName';
+      final uniqueFileName = '${timestamp}_$fileName';
+      final storagePath = '$userId/$uniqueFileName';
 
-      print('Uploading file to Firebase Storage: $storagePath');
+      print('Uploading file to Supabase Storage: $storagePath');
 
       try {
         int fileSize;
-        TaskSnapshot uploadTask;
 
-        if (kIsWeb && fileBytes != null) {
-          // Web upload using bytes
-          uploadTask = await _storage.ref(storagePath).putData(fileBytes);
+        if (fileBytes != null) {
+          // Upload using bytes (works on web and mobile)
+          await _supabase.storage.from('documents').uploadBinary(
+                storagePath,
+                fileBytes,
+              );
           fileSize = fileBytes.length;
         } else if (file != null) {
           // Mobile upload using File
-          uploadTask = await _storage.ref(storagePath).putFile(file);
+          await _supabase.storage.from('documents').upload(
+                storagePath,
+                file,
+              );
           fileSize = await file.length();
         } else {
           print('Error: No file or bytes provided');
@@ -51,20 +56,31 @@ class DocumentService {
 
         print('Upload successful. File size: $fileSize bytes');
 
-        // Save document metadata to local storage
+        // Save document metadata to local storage (backward compatibility)
         await _saveDocumentMetadata(
-          userId: user.uid,
+          userId: userId,
           fileName: fileName,
           documentType: documentType,
           storagePath: storagePath,
           fileSize: fileSize,
         );
 
+        // Save document to Supabase database with enhanced tracking
+        await _saveToDatabaseWithTracking(
+          userId: userId,
+          fileName: fileName,
+          documentType: documentType,
+          storagePath: storagePath,
+          fileSize: fileSize,
+          folderId: folderId,
+          sourceType: sourceType,
+        );
+
         print('Document metadata saved successfully');
         return true;
       } catch (storageError) {
         print('Storage upload error: $storageError');
-        return false;
+        rethrow;
       }
     } catch (e) {
       print('Error uploading document: $e');
@@ -110,11 +126,11 @@ class DocumentService {
   // Get user documents
   static Future<List<Map<String, dynamic>>> getUserDocuments() async {
     try {
-      final user = _auth.currentUser;
-      if (user == null) return [];
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return [];
 
       final prefs = await SharedPreferences.getInstance();
-      final docsList = prefs.getStringList('${user.uid}_documents') ?? [];
+      final docsList = prefs.getStringList('${userId}_documents') ?? [];
 
       // Parse documents
       List<Map<String, dynamic>> documents = [];
@@ -134,20 +150,266 @@ class DocumentService {
     }
   }
 
-  // Delete a document
-  static Future<bool> deleteDocument(String storagePath) async {
+  // Get document download URL
+  static Future<String?> getDocumentUrl(String storagePath) async {
     try {
-      final user = _auth.currentUser;
-      if (user == null) return false;
+      final downloadUrl =
+          _supabase.storage.from('documents').getPublicUrl(storagePath);
+      print('Generated download URL: $downloadUrl');
+      return downloadUrl;
+    } catch (e) {
+      print('Error getting document URL: $e');
+      return null;
+    }
+  }
 
-      // Delete from Firebase Storage
-      await _storage.ref(storagePath).delete();
+  // =========================================================================
+  // ENHANCED DATABASE TRACKING METHODS
+  // =========================================================================
 
-      // Update local storage
+  /// Save document to database with enhanced tracking
+  static Future<void> _saveToDatabaseWithTracking({
+    required String userId,
+    required String fileName,
+    required String documentType,
+    required String storagePath,
+    required int fileSize,
+    String? folderId,
+    String sourceType = 'upload',
+  }) async {
+    try {
+      await _supabase.from('business_documents').insert({
+        'user_id': userId,
+        'file_name': fileName,
+        'document_type': documentType,
+        'storage_path': storagePath,
+        'file_size': fileSize,
+        'folder_id': folderId,
+        'source_type': sourceType,
+        'uploaded_at': DateTime.now().toIso8601String(),
+      });
+
+      print('Document tracked in database successfully');
+    } catch (e) {
+      print('Error saving to database: $e');
+      rethrow; // Propagate error to prevent data inconsistency
+    }
+  }
+
+  /// Get user documents with folder hierarchy
+  static Future<List<Map<String, dynamic>>> getUserDocumentsWithFolders(
+      {String? folderId}) async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
+        print('DEBUG LOAD: No authenticated user');
+        return [];
+      }
+
+      print(
+          'DEBUG LOAD: Fetching documents for user: $userId, folderId: $folderId');
+
+      var query =
+          _supabase.from('business_documents').select().eq('user_id', userId);
+
+      if (folderId != null) {
+        query = query.eq('folder_id', folderId);
+      } else {
+        query = query.filter('folder_id', 'is', null);
+      }
+
+      final documents = await query.order('uploaded_at', ascending: false);
+      print('DEBUG LOAD: Retrieved ${documents.length} documents');
+
+      for (var doc in documents) {
+        print(
+            'DEBUG LOAD: Doc ID: ${doc['id']}, Name: ${doc['file_name']}, StoragePath: ${doc['storage_path']}');
+      }
+
+      return List<Map<String, dynamic>>.from(documents);
+    } catch (e) {
+      print('DEBUG LOAD: ❌ Error fetching documents from database: $e');
+      rethrow;
+    }
+  }
+
+  /// Get ALL user documents from all folders (for feedback linking)
+  static Future<List<Map<String, dynamic>>> getAllUserDocuments() async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
+        print('DEBUG LOAD: No authenticated user');
+        return [];
+      }
+
+      // Get all documents for this user, regardless of folder
+      final documents = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('user_id', userId)
+          .order('uploaded_at', ascending: false);
+
+      print(
+          'DEBUG LOAD: Retrieved ${documents.length} total documents (all folders)');
+
+      // Get folder names for each document
+      final List<Map<String, dynamic>> docsWithFolders = [];
+
+      for (var doc in documents) {
+        final folderId = doc['folder_id'];
+        String folderName = 'Root';
+
+        if (folderId != null) {
+          try {
+            final folder = await _supabase
+                .from('document_folders')
+                .select('folder_name')
+                .eq('id', folderId)
+                .maybeSingle();
+
+            if (folder != null) {
+              folderName = folder['folder_name'] ?? 'Root';
+            }
+          } catch (e) {
+            print('Error fetching folder name: $e');
+          }
+        }
+
+        doc['folder_name'] = folderName;
+        docsWithFolders.add(doc);
+      }
+
+      return docsWithFolders;
+    } catch (e) {
+      print('DEBUG LOAD: ❌ Error fetching all documents: $e');
+      return [];
+    }
+  }
+
+  /// Move document to folder
+  static Future<bool> moveDocumentToFolder(
+    String documentId,
+    String? targetFolderId,
+  ) async {
+    try {
+      await _supabase.from('business_documents').update({
+        'folder_id': targetFolderId,
+      }).eq('id', documentId);
+
+      print('Document moved to folder successfully');
+      return true;
+    } catch (e) {
+      print('Error moving document: $e');
+      return false;
+    }
+  }
+
+  /// Rename a document (enhanced with database support)
+  static Future<bool> renameDocument(
+      dynamic documentId, String newFileName) async {
+    try {
+      // Convert documentId to string if it's an int
+      final docId = documentId.toString();
+      print('DEBUG RENAME: Starting rename for document: $docId');
+
+      // Get extension from original file
+      final doc = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('id', docId)
+          .maybeSingle();
+
+      if (doc == null) {
+        print('DEBUG RENAME: Document not found with ID: $docId');
+        return false;
+      }
+
+      final oldFileName = doc['file_name'] ?? '';
+      print('DEBUG RENAME: Old name: $oldFileName, New name: $newFileName');
+
+      final extension =
+          oldFileName.contains('.') ? '.${oldFileName.split('.').last}' : '';
+      final finalFileName = newFileName.endsWith(extension)
+          ? newFileName
+          : '$newFileName$extension';
+
+      print('DEBUG RENAME: Final name: $finalFileName');
+
+      // Update in database
+      await _supabase.from('business_documents').update({
+        'file_name': finalFileName,
+      }).eq('id', docId);
+
+      print('DEBUG RENAME: Database updated successfully');
+
+      // Update in local storage (backward compatibility)
+      final oldPath = doc['storage_path'] ?? '';
       final prefs = await SharedPreferences.getInstance();
-      final docsList = prefs.getStringList('${user.uid}_documents') ?? [];
-      docsList.removeWhere((doc) => doc.contains(storagePath));
-      await prefs.setStringList('${user.uid}_documents', docsList);
+      final userId = AuthService.getCurrentUserId();
+      if (userId != null) {
+        final docsList = prefs.getStringList('${userId}_documents') ?? [];
+        final updatedList = docsList.map((d) {
+          if (d.contains(oldPath)) {
+            return d.replaceAll(oldFileName, finalFileName);
+          }
+          return d;
+        }).toList();
+        await prefs.setStringList('${userId}_documents', updatedList);
+        print('DEBUG RENAME: Local storage updated');
+      }
+
+      print('DEBUG RENAME: ✓ Document renamed successfully to: $finalFileName');
+      return true;
+    } catch (e) {
+      print('DEBUG RENAME: ❌ Error renaming document: $e');
+      print('DEBUG RENAME: Stack trace: $e');
+      return false;
+    }
+  }
+
+  /// Delete document (both from storage and database)
+  static Future<bool> deleteDocument(String documentId) async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return false;
+
+      // Get document info
+      final doc = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('id', documentId)
+          .maybeSingle();
+
+      if (doc == null) {
+        print('Document not found');
+        return false;
+      }
+
+      final storagePath = doc['storage_path'] ?? '';
+
+      // Delete from Supabase Storage
+      if (storagePath.isNotEmpty) {
+        try {
+          await _supabase.storage.from('documents').remove([storagePath]);
+        } catch (e) {
+          print('Warning: Could not delete from storage: $e');
+        }
+      }
+
+      // Delete from database
+      await _supabase.from('business_documents').delete().eq('id', documentId);
+
+      // Delete from local storage
+      final prefs = await SharedPreferences.getInstance();
+      final docsList = prefs.getStringList('${userId}_documents') ?? [];
+      docsList.removeWhere((d) => d.contains(storagePath));
+      await prefs.setStringList('${userId}_documents', docsList);
+
+      // If this was a PDF from conversion, delete conversion record
+      await _supabase
+          .from('pdf_conversions')
+          .delete()
+          .eq('pdf_document_id', documentId);
 
       print('Document deleted successfully');
       return true;
@@ -157,66 +419,199 @@ class DocumentService {
     }
   }
 
-  // Get document download URL
-  static Future<String?> getDocumentUrl(String storagePath) async {
+  /// Upload PDF generated from images
+  static Future<Map<String, dynamic>?> uploadGeneratedPdf({
+    required Uint8List pdfBytes,
+    required String fileName,
+    required String documentType,
+    required List<String> sourceDocumentIds,
+    String? folderId,
+  }) async {
     try {
-      final downloadUrl = await _storage.ref(storagePath).getDownloadURL();
-      print('Generated download URL: $downloadUrl');
-      return downloadUrl;
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
+        print('Error: No authenticated user');
+        return null;
+      }
+
+      // Upload PDF to storage
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      const fileExtension = 'pdf';
+      final uniqueFileName = '${timestamp}_pdf.$fileExtension';
+      final storagePath = '$userId/$uniqueFileName';
+
+      print('Uploading generated PDF to Supabase Storage: $storagePath');
+
+      await _supabase.storage
+          .from('documents')
+          .uploadBinary(storagePath, pdfBytes);
+      print('PDF upload successful');
+
+      // Save to database
+      final result = await _supabase
+          .from('business_documents')
+          .insert({
+            'user_id': userId,
+            'file_name': fileName,
+            'document_type': documentType,
+            'storage_path': storagePath,
+            'file_size': pdfBytes.length,
+            'folder_id': folderId,
+            'source_type': 'pdf_conversion',
+            'is_pdf_converted': true,
+            'source_document_ids': jsonEncode(sourceDocumentIds),
+            'uploaded_at': DateTime.now().toIso8601String(),
+          })
+          .select()
+          .single();
+
+      // Save PDF conversion record
+      await _supabase.from('pdf_conversions').insert({
+        'user_id': userId,
+        'source_document_ids': jsonEncode(sourceDocumentIds),
+        'pdf_document_id': result['id'],
+        'conversion_type': 'images_to_pdf',
+      });
+
+      print('PDF tracked in database successfully');
+      return result;
     } catch (e) {
-      print('Error getting document URL: $e');
+      print('Error uploading generated PDF: $e');
       return null;
     }
   }
 
-  // Rename a document (local metadata only)
-  static Future<bool> renameDocument(
-      String oldStoragePath, String newFileName) async {
+  /// Get document count in folder
+  static Future<int> getDocumentCountInFolder(String? folderId) async {
     try {
-      final user = _auth.currentUser;
-      if (user == null) return false;
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return 0;
 
-      final prefs = await SharedPreferences.getInstance();
-      final docsList = prefs.getStringList('${user.uid}_documents') ?? [];
+      var query = _supabase
+          .from('business_documents')
+          .select('id')
+          .eq('user_id', userId);
 
-      // Update file name in metadata
-      final updatedList = docsList.map((doc) {
-        if (doc.contains(oldStoragePath)) {
-          return doc.replaceAll('file_name', newFileName);
-        }
-        return doc;
-      }).toList();
+      if (folderId != null) {
+        query = query.eq('folder_id', folderId);
+      } else {
+        query = query.filter('folder_id', 'is', null);
+      }
 
-      await prefs.setStringList('${user.uid}_documents', updatedList);
-      print('Document renamed successfully to: $newFileName');
-      return true;
+      final response = await query;
+      return response.length;
     } catch (e) {
-      print('Error renaming document: $e');
-      return false;
+      print('Error getting document count: $e');
+      return 0;
     }
   }
 
-  // Test Firebase Storage access
-  static Future<bool> testStorageAccess() async {
+  /// Get documents by source type (upload, camera, gallery, pdf_conversion, etc.)
+  static Future<List<Map<String, dynamic>>> getDocumentsBySourceType(
+    String sourceType,
+  ) async {
     try {
-      final user = _auth.currentUser;
-      if (user == null) {
-        print('No authenticated user for storage test');
-        return false;
-      }
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return [];
 
-      // Try to write a test file
-      final testPath = 'test/${user.uid}/test.txt';
-      await _storage.ref(testPath).putString('Test file for Firebase Storage');
+      final documents = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('user_id', userId)
+          .eq('source_type', sourceType)
+          .order('uploaded_at', ascending: false);
 
-      // Delete test file
-      await _storage.ref(testPath).delete();
-
-      print('Firebase Storage test successful');
-      return true;
+      return List<Map<String, dynamic>>.from(documents);
     } catch (e) {
-      print('Firebase Storage test failed: $e');
-      return false;
+      print('Error fetching documents by source type: $e');
+      return [];
+    }
+  }
+
+  /// Get all PDFs generated from images
+  static Future<List<Map<String, dynamic>>> getGeneratedPdfs() async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return [];
+
+      final documents = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('user_id', userId)
+          .eq('is_pdf_converted', true)
+          .order('uploaded_at', ascending: false);
+
+      return List<Map<String, dynamic>>.from(documents);
+    } catch (e) {
+      print('Error fetching generated PDFs: $e');
+      return [];
+    }
+  }
+
+  /// Get details of PDF conversion (source images)
+  static Future<Map<String, dynamic>?> getPdfConversionDetails(
+    String pdfDocumentId,
+  ) async {
+    try {
+      final result = await _supabase
+          .from('pdf_conversions')
+          .select()
+          .eq('pdf_document_id', pdfDocumentId)
+          .maybeSingle();
+
+      return result;
+    } catch (e) {
+      print('Error fetching PDF conversion details: $e');
+      return null;
+    }
+  }
+
+  /// Search documents by file name
+  static Future<List<Map<String, dynamic>>> searchDocuments(
+    String searchQuery,
+  ) async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return [];
+
+      final documents = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('user_id', userId)
+          .ilike('file_name', '%$searchQuery%')
+          .order('uploaded_at', ascending: false);
+
+      return List<Map<String, dynamic>>.from(documents);
+    } catch (e) {
+      print('Error searching documents: $e');
+      return [];
+    }
+  }
+
+  /// Get documents uploaded today
+  static Future<List<Map<String, dynamic>>> getTodayDocuments() async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) return [];
+
+      final today = DateTime.now();
+      final startOfDay =
+          DateTime(today.year, today.month, today.day).toIso8601String();
+      final endOfDay = DateTime(today.year, today.month, today.day, 23, 59, 59)
+          .toIso8601String();
+
+      final documents = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('user_id', userId)
+          .gte('uploaded_at', startOfDay)
+          .lte('uploaded_at', endOfDay)
+          .order('uploaded_at', ascending: false);
+
+      return List<Map<String, dynamic>>.from(documents);
+    } catch (e) {
+      print('Error fetching today documents: $e');
+      return [];
     }
   }
 }

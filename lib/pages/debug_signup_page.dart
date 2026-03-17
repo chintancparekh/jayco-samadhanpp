@@ -57,12 +57,10 @@ class _DebugSignupPageState extends State<DebugSignupPage> {
       );
 
       _addLog('Signup response received');
-      _addLog('User ID: ${response.user?.id}');
       _addLog('User email: ${response.user?.email}');
-      _addLog('User confirmed: ${response.user?.emailConfirmedAt != null}');
 
       if (response.user != null) {
-        _addLog('User metadata: ${response.user!.userMetadata}');
+        _addLog('User authenticated successfully');
 
         // Test getting business data
         _addLog('Testing business data retrieval...');

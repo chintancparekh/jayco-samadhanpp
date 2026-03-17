@@ -2,15 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'dart:io';
 import '../services/auth_service.dart';
-import '../services/camera_service.dart';
-import '../services/permission_service.dart';
-import '../services/theme_service.dart';
 import '../services/notification_service.dart';
 import '../widgets/app_logo.dart';
 import '../widgets/translated_text.dart';
 import '../theme/app_theme.dart';
 import 'login_page.dart';
-import 'profile_page.dart';
 import 'documents_page.dart';
 import 'support_center_page.dart';
 import 'settings_page.dart';
@@ -51,7 +47,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _loadUserData() async {
+  Future<void> _loadUserData() async {
     final user = AuthService.currentUser;
     if (user != null) {
       // Try to get business data from database first
@@ -280,11 +276,11 @@ class _HomePageState extends State<HomePage> {
       floatingActionButton: FloatingActionButton(
         onPressed: _openChatBox,
         backgroundColor: AppTheme.primaryOrange,
+        tooltip: 'Chat with AI',
         child: const Icon(
           Icons.smart_toy_outlined,
           color: Colors.white,
         ),
-        tooltip: 'Chat with AI',
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       bottomNavigationBar: _buildFloatingNavBar(),
@@ -413,189 +409,11 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // Photo upload methods
-  void _showPhotoUploadDialog() {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.add_a_photo, color: AppTheme.primaryOrange),
-              const SizedBox(width: 8),
-              const Text('Add Safety Photo'),
-            ],
-          ),
-          content: const Text(
-            'Choose how you would like to add a safety photo to your report.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton.icon(
-              onPressed: () {
-                Navigator.of(context).pop();
-                _takePictureWithCamera();
-              },
-              icon: const Icon(Icons.camera_alt),
-              label: const Text('Camera'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryOrange,
-                foregroundColor: Colors.white,
-              ),
-            ),
-            ElevatedButton.icon(
-              onPressed: () {
-                Navigator.of(context).pop();
-                _pickImageFromGallery();
-              },
-              icon: const Icon(Icons.photo_library),
-              label: const Text('Gallery'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryOrange,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _takePictureWithCamera() async {
-    // Request camera permission first
-    final hasPermission =
-        await PermissionService.requestCameraPermission(context);
-    if (!hasPermission) {
-      _showPermissionDeniedMessage('Camera');
-      return;
-    }
-
-    try {
-      final imageFile = await CameraService.takePhoto(context);
-      if (imageFile != null) {
-        await _processUploadedImage(imageFile);
-      }
-    } catch (e) {
-      _showErrorMessage('Failed to take photo: ${e.toString()}');
-    }
-  }
-
-  void _pickImageFromGallery() async {
-    // Request storage permission first
-    final hasPermission =
-        await PermissionService.requestStoragePermission(context);
-    if (!hasPermission) {
-      _showPermissionDeniedMessage('Storage');
-      return;
-    }
-
-    try {
-      final imageFile = await CameraService.pickFromGallery(context);
-      if (imageFile != null) {
-        await _processUploadedImage(imageFile);
-      }
-    } catch (e) {
-      _showErrorMessage('Failed to pick image: ${e.toString()}');
-    }
-  }
-
-  Future<void> _processUploadedImage(File imageFile) async {
-    // Save image locally
-    final savedPath = await CameraService.saveImageLocally(imageFile);
-    if (savedPath != null) {
-      setState(() {
-        uploadedPhotos.add(File(savedPath));
-      });
-
-      _showSuccessMessage('Photo added successfully!');
-
-      // Optional: Upload to API
-      _uploadToAPI(savedPath);
-    } else {
-      _showErrorMessage('Failed to save photo');
-    }
-  }
-
-  Future<void> _uploadToAPI(String imagePath) async {
-    try {
-      // Show upload progress
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (BuildContext context) {
-          return const AlertDialog(
-            content: Row(
-              children: [
-                CircularProgressIndicator(),
-                SizedBox(width: 16),
-                Text('Uploading photo...'),
-              ],
-            ),
-          );
-        },
-      );
-
-      // Upload to API (replace with your actual API endpoint)
-      final result = await CameraService.uploadImageToAPI(
-        imagePath: imagePath,
-        apiUrl: 'https://your-api-domain.com/api/safety-images/upload',
-        additionalData: {
-          'user_email': userEmail,
-          'company_name': companyName,
-          'timestamp': DateTime.now().toIso8601String(),
-        },
-      );
-
-      Navigator.of(context).pop(); // Close progress dialog
-
-      if (result != null && result['success'] == true) {
-        _showSuccessMessage('Photo uploaded to server successfully!');
-      } else {
-        _showErrorMessage(
-            'Upload failed: ${result?['error'] ?? 'Unknown error'}');
-      }
-    } catch (e) {
-      Navigator.of(context).pop(); // Close progress dialog
-      _showErrorMessage('Upload failed: ${e.toString()}');
-    }
-  }
-
-  void _showPermissionDeniedMessage(String permissionType) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            '$permissionType permission is required to add photos. Please grant permission in settings.'),
-        backgroundColor: Colors.orange[600],
-        behavior: SnackBarBehavior.floating,
-        action: SnackBarAction(
-          label: 'Settings',
-          textColor: Colors.white,
-          onPressed: () async {
-            await PermissionService.requestPermissionsOnStartup(context);
-          },
-        ),
-      ),
-    );
-  }
-
   void _showSuccessMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: Colors.green[600],
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  void _showErrorMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red[600],
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -680,222 +498,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildBusinessInfoSection() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.business,
-                size: 24,
-                color: Colors.grey[600],
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'Business Information',
-                style: GoogleFonts.inter(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.grey[800],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          _buildInfoRow('Company Name', companyName ?? 'Not provided',
-              Icons.business_outlined),
-          const SizedBox(height: 16),
-          _buildInfoRow('Contact Person', userName ?? 'Not provided',
-              Icons.person_outline),
-          const SizedBox(height: 16),
-          _buildInfoRow('Contact Number', contactNumber ?? 'Not provided',
-              Icons.phone_outlined),
-          const SizedBox(height: 16),
-          _buildInfoRow('Email Address', userEmail ?? 'Not provided',
-              Icons.email_outlined),
-          if (gstNumber != null) ...[
-            const SizedBox(height: 16),
-            _buildInfoRow('GST Number', gstNumber!, Icons.receipt_outlined),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(String label, String value, IconData icon) {
-    return Row(
-      children: [
-        Icon(
-          icon,
-          size: 20,
-          color: Colors.grey[500],
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: Colors.grey[600],
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  color: Colors.grey[800],
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickActionsSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Quick Actions',
-          style: GoogleFonts.inter(
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
-            color: Colors.grey[800],
-          ),
-        ),
-        const SizedBox(height: 16),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final screenWidth = MediaQuery.of(context).size.width;
-            final isTablet = screenWidth > 600 && screenWidth <= 800;
-            final crossAxisCount = screenWidth > 800 ? 3 : (isTablet ? 3 : 2);
-            final aspectRatio =
-                screenWidth > 800 ? 1.2 : (isTablet ? 1.1 : 1.0);
-
-            return GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: crossAxisCount,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: aspectRatio,
-              children: [
-                _buildActionCard(
-                  'Profile Settings',
-                  Icons.settings_outlined,
-                  AppTheme.primaryOrange,
-                  () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const ProfilePage()),
-                    );
-                  },
-                ),
-                _buildActionCard(
-                  'Business Documents',
-                  Icons.folder_outlined,
-                  const Color(0xFF34A853),
-                  () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const ProfilePage()),
-                    );
-                  },
-                ),
-                _buildActionCard(
-                  'Support Center',
-                  Icons.help_outline,
-                  const Color(0xFFFF9800),
-                  () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                          builder: (_) => const SupportCenterPage()),
-                    );
-                  },
-                ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildActionCard(
-      String title, IconData icon, Color color, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey[200]!),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                icon,
-                size: 28,
-                color: color,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Flexible(
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.grey[800],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildPhotosSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -909,7 +511,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const SizedBox(height: 16),
-        Container(
+        SizedBox(
           height: 120,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
@@ -1071,10 +673,9 @@ class _ChatBoxWidgetState extends State<_ChatBoxWidget> {
           // Header
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: AppTheme.primaryOrange,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
             ),
             child: Row(
               children: [
@@ -1190,7 +791,8 @@ class _ChatBoxWidgetState extends State<_ChatBoxWidget> {
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide(color: AppTheme.primaryOrange),
+                        borderSide:
+                            const BorderSide(color: AppTheme.primaryOrange),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 16,

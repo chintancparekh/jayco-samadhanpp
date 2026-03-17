@@ -36,7 +36,7 @@ class _LoginPageState extends State<LoginPage> {
     _checkCaptchaRequirement();
   }
 
-  void _checkCaptchaRequirement() async {
+  Future<void> _checkCaptchaRequirement() async {
     final shouldShowCaptcha = await CaptchaService.shouldShowCaptcha();
     final isLocked = await CaptchaService.isLocked();
 
@@ -48,7 +48,7 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  void _generateCaptcha() async {
+  Future<void> _generateCaptcha() async {
     final captcha = CaptchaService.generateCaptcha();
     setState(() {
       _showCaptcha = true;

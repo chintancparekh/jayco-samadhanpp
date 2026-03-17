@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../services/auth_service.dart';
 import '../services/permission_service.dart';
 import '../pages/login_page.dart';
 import '../pages/home_page.dart';
@@ -119,8 +119,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
 
     // Show auth flow for returning users
-    return StreamBuilder<User?>(
-      stream: FirebaseAuth.instance.authStateChanges(),
+    return StreamBuilder<fb.User?>(
+      stream: fb.FirebaseAuth.instance.authStateChanges(),
       builder: (context, snapshot) {
         // Show loading while checking auth state
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -161,12 +161,22 @@ class _AuthWrapperState extends State<AuthWrapper> {
           );
         }
 
-        // Check if user is authenticated
+        // Check if user is authenticated in Firebase
         if (snapshot.hasData && snapshot.data != null) {
           // Request permissions for authenticated users
           _requestPermissionsIfNeeded();
           return const HomePage();
         } else {
+          // Firebase user not found, check if Supabase session exists (for Supabase-only accounts)
+          final supabaseUser = Supabase.instance.client.auth.currentUser;
+          if (supabaseUser != null) {
+            print(
+                'AuthWrapper: Firebase user not found, but Supabase user exists: ${supabaseUser.email}');
+            // Request permissions for authenticated users
+            _requestPermissionsIfNeeded();
+            return const HomePage();
+          }
+          // No authentication in either Firebase or Supabase
           return const LoginPage();
         }
       },

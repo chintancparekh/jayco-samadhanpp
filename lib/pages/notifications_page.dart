@@ -42,7 +42,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
       case NotificationType.action:
         return Icons.touch_app;
       case NotificationType.info:
-      default:
         return Icons.info;
     }
   }
@@ -58,7 +57,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
       case NotificationType.action:
         return AppTheme.primaryOrange;
       case NotificationType.info:
-      default:
         return Colors.blue;
     }
   }

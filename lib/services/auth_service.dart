@@ -1,24 +1,92 @@
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show Supabase, SupabaseClient;
 
 class AuthResponse {
-  final User? user;
+  final fb.User? user;
   final String? error;
 
   AuthResponse({this.user, this.error});
 }
 
 class AuthState {
-  final User? user;
+  final fb.User? user;
 
   AuthState(this.user);
 }
 
 class AuthService {
-  static final FirebaseAuth _auth = FirebaseAuth.instance;
+  static final fb.FirebaseAuth _auth = fb.FirebaseAuth.instance;
+  static final SupabaseClient _supabase = Supabase.instance.client;
 
-  // Get current user
-  static User? get currentUser => _auth.currentUser;
+  /// Get current Firebase user
+  static fb.User? get currentUser => _auth.currentUser;
+
+  // Initialize and restore session on app startup
+  static Future<void> initializeAuth() async {
+    try {
+      print('DEBUG AUTH INIT: Checking for existing Firebase session...');
+      final firebaseUser = _auth.currentUser;
+
+      if (firebaseUser != null) {
+        print('DEBUG AUTH INIT: Found Firebase user: ${firebaseUser.email}');
+        print('DEBUG AUTH INIT: Restoring Supabase session...');
+        // Try to sync with Supabase if user is logged in via Firebase
+        try {
+          final supabaseUser = _supabase.auth.currentUser;
+          if (supabaseUser == null) {
+            print(
+                'DEBUG AUTH INIT: ⚠️ Supabase session missing, attempting to restore...');
+            // Get credentials from SharedPreferences if available
+            final prefs = await SharedPreferences.getInstance();
+            final savedEmail = prefs.getString('user_email');
+            final savedPassword = prefs.getString('user_password');
+
+            if (savedEmail != null && savedPassword != null) {
+              print(
+                  'DEBUG AUTH INIT: Found saved credentials, signing into Supabase...');
+              await _supabase.auth.signInWithPassword(
+                email: savedEmail,
+                password: savedPassword,
+              );
+              print('DEBUG AUTH INIT: ✓ Supabase session restored');
+            } else {
+              print('DEBUG AUTH INIT: No saved credentials found');
+            }
+          } else {
+            print('DEBUG AUTH INIT: ✓ Supabase session exists');
+          }
+        } catch (e) {
+          print('DEBUG AUTH INIT ERROR (non-critical): $e');
+        }
+      } else {
+        print('DEBUG AUTH INIT: No Firebase user found');
+      }
+    } catch (e) {
+      print('DEBUG AUTH INIT ERROR: $e');
+    }
+  }
+
+  /// Get current user ID (checks both Firebase and Supabase)
+  static String? getCurrentUserId() {
+    // Try Supabase first
+    final supabaseUser = _supabase.auth.currentUser;
+    if (supabaseUser != null) {
+      print('DEBUG USER ID: Using Supabase ID: ${supabaseUser.id}');
+      return supabaseUser.id;
+    }
+
+    // Fallback to Firebase UID aliased as Supabase ID
+    final firebaseUser = _auth.currentUser;
+    if (firebaseUser != null) {
+      print('DEBUG USER ID: Using Firebase UID (aliased): ${firebaseUser.uid}');
+      return firebaseUser.uid;
+    }
+
+    print('DEBUG USER ID: No authenticated user found');
+    return null;
+  }
 
   // Test database connection
   static Future<bool> testDatabaseConnection() async {
@@ -45,6 +113,16 @@ class AuthService {
     try {
       print('DEBUG SIGNUP: Creating user with email: $email');
 
+      // Validate email format
+      if (!_isValidEmail(email)) {
+        return AuthResponse(error: 'Please enter a valid email address.');
+      }
+
+      // Validate password strength
+      if (password.length < 6) {
+        return AuthResponse(error: 'Password must be at least 6 characters.');
+      }
+
       // Create user in Firebase Auth
       final userCredential = await _auth.createUserWithEmailAndPassword(
         email: email,
@@ -53,6 +131,14 @@ class AuthService {
 
       final user = userCredential.user;
       if (user != null) {
+        // Save credentials for session restoration
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('user_email', email);
+        await prefs.setString('user_password', password);
+
+        // Ensure Supabase account/session exists with same credentials.
+        await _ensureSupabaseAccount(email: email, password: password);
+
         // Update user profile with display name
         await user.updateDisplayName(fullName ?? email);
 
@@ -69,12 +155,13 @@ class AuthService {
       }
 
       return AuthResponse(user: user);
-    } on FirebaseAuthException catch (e) {
+    } on fb.FirebaseAuthException catch (e) {
       print('DEBUG SIGNUP ERROR: ${e.code} - ${e.message}');
       return AuthResponse(error: _getErrorMessage(e.code));
     } catch (error) {
-      print('DEBUG SIGNUP ERROR: $error');
-      return AuthResponse(error: error.toString());
+      print('DEBUG SIGNUP ERROR (Unexpected): $error');
+      return AuthResponse(
+          error: 'An unexpected error occurred. Please try again.');
     }
   }
 
@@ -109,26 +196,239 @@ class AuthService {
     try {
       print('DEBUG LOGIN: Signing in with email: $email');
 
+      // Validate email format
+      if (!_isValidEmail(email)) {
+        return AuthResponse(error: 'Please enter a valid email address.');
+      }
+
+      // Validate password
+      if (password.isEmpty) {
+        return AuthResponse(error: 'Password cannot be empty.');
+      }
+
       final userCredential = await _auth.signInWithEmailAndPassword(
         email: email,
         password: password,
       );
 
+      // Save credentials for session restoration
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('user_email', email);
+      await prefs.setString('user_password', password);
+
+      // Keep Supabase session aligned with Firebase login.
+      await _syncSupabaseSession(email: email, password: password);
+
       print(
-          'DEBUG LOGIN: Signed in successfully as: ${userCredential.user?.uid}');
+          'DEBUG LOGIN: ✓ Signed in successfully! Firebase UID: ${userCredential.user?.uid}');
       return AuthResponse(user: userCredential.user);
-    } on FirebaseAuthException catch (e) {
+    } on fb.FirebaseAuthException catch (e) {
       print('DEBUG LOGIN ERROR: ${e.code} - ${e.message}');
+
+      // Migration path: user may exist only in Supabase auth.
+      if (e.code == 'user-not-found' ||
+          e.code == 'wrong-password' ||
+          e.code == 'invalid-credential') {
+        print(
+            'DEBUG LOGIN: Attempting Supabase migration for existing account...');
+        final migrated = await _tryMigrateFromSupabase(
+          email: email,
+          password: password,
+        );
+        if (migrated != null) {
+          print('DEBUG LOGIN: ✓ Migration successful!');
+          return AuthResponse(user: migrated);
+        }
+
+        // If migration completely fails, check if Supabase is authenticated
+        print('DEBUG LOGIN: Checking if Supabase session exists...');
+        try {
+          await _supabase.auth.signInWithPassword(
+            email: email,
+            password: password,
+          );
+          final supabaseUser = _supabase.auth.currentUser;
+          if (supabaseUser != null) {
+            print(
+                'DEBUG LOGIN: ✓ Supabase authentication successful! Using Supabase session.');
+            print(
+                'DEBUG LOGIN: ⚠️ Firebase sync will be created in background');
+            _createFirebaseUserInBackground(email, password);
+            // Return a fake Firebase user object for compatibility
+            // The app will use Supabase for data operations
+            return AuthResponse(
+                user: null); // Will trigger auth wrapper but Supabase is valid
+          }
+        } catch (supabaseError) {
+          print('DEBUG LOGIN: ❌ Supabase also failed: $supabaseError');
+        }
+      }
+
       return AuthResponse(error: _getErrorMessage(e.code));
     } catch (error) {
-      print('DEBUG LOGIN ERROR: $error');
-      return AuthResponse(error: error.toString());
+      print('DEBUG LOGIN ERROR (Unexpected): $error');
+      return AuthResponse(
+          error: 'An unexpected error occurred. Please try again.');
     }
   }
 
   // Sign out
   static Future<void> signOut() async {
-    await _auth.signOut();
+    try {
+      await _auth.signOut();
+      await _supabase.auth.signOut();
+
+      // Clear saved credentials
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('user_email');
+      await prefs.remove('user_password');
+
+      print('DEBUG LOGOUT: ✓ Signed out successfully');
+    } catch (e) {
+      print('DEBUG LOGOUT ERROR: $e');
+    }
+  }
+
+  static Future<void> _syncSupabaseSession({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      print('DEBUG SUPABASE: Syncing session for $email...');
+      await _supabase.auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
+      print('DEBUG SUPABASE: Session synced successfully');
+    } catch (e) {
+      print('DEBUG SUPABASE SYNC ERROR: $e');
+      try {
+        print('DEBUG SUPABASE: Attempting to ensure account exists...');
+        await _ensureSupabaseAccount(email: email, password: password);
+        print('DEBUG SUPABASE: Account ensured');
+      } catch (ensureError) {
+        print('DEBUG SUPABASE ENSURE ERROR: $ensureError');
+      }
+    }
+  }
+
+  static Future<void> _ensureSupabaseAccount({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      print('DEBUG SUPABASE: Signing up new account...');
+      await _supabase.auth.signUp(email: email, password: password);
+      print('DEBUG SUPABASE: Signup successful');
+
+      // Try sign-in directly to establish session when confirmation is not required.
+      try {
+        await _supabase.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+        print('DEBUG SUPABASE: Auto sign-in successful');
+      } catch (e) {
+        print('DEBUG SUPABASE: Auto sign-in failed (non-critical): $e');
+      }
+    } catch (signupError) {
+      print('DEBUG SUPABASE SIGNUP ERROR: $signupError');
+      // If account already exists, just try to sign in.
+      try {
+        print('DEBUG SUPABASE: Account likely exists, attempting sign in...');
+        await _supabase.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+        print('DEBUG SUPABASE: Existing account sign-in successful');
+      } catch (signinError) {
+        print('DEBUG SUPABASE SIGNIN ERROR: $signinError');
+      }
+    }
+  }
+
+  static Future<fb.User?> _tryMigrateFromSupabase({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      print('DEBUG MIGRATE: Attempting Supabase login for existing account...');
+      print('DEBUG MIGRATE: Email: $email');
+
+      final supabaseResponse = await _supabase.auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
+
+      if (supabaseResponse.user == null) {
+        print('DEBUG MIGRATE: ❌ Supabase returned no user');
+        return null;
+      }
+
+      print(
+          'DEBUG MIGRATE: ✓ Supabase login successful! User ID: ${supabaseResponse.user!.id}');
+
+      // If Supabase auth succeeds, create Firebase user to satisfy app auth wrapper.
+      try {
+        print('DEBUG MIGRATE: Attempting to create Firebase user...');
+        final created = await _auth.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+        print(
+            'DEBUG MIGRATE: ✓ Firebase user created! UID: ${created.user?.uid}');
+        return created.user;
+      } on fb.FirebaseAuthException catch (e) {
+        if (e.code == 'email-already-in-use') {
+          print(
+              'DEBUG MIGRATE: Firebase user already exists, attempting sign-in...');
+          try {
+            final signedIn = await _auth.signInWithEmailAndPassword(
+              email: email,
+              password: password,
+            );
+            print(
+                'DEBUG MIGRATE: ✓ Firebase sign-in successful! UID: ${signedIn.user?.uid}');
+            return signedIn.user;
+          } catch (firebaseSigninError) {
+            print(
+                'DEBUG MIGRATE: ❌ Firebase sign-in failed: $firebaseSigninError');
+            // Even if Firebase sign-in fails, we have Supabase session - allow login
+            print('DEBUG MIGRATE: ⚠️ Supabase is authenticated, continuing...');
+            // Get the Supabase user as fallback
+            final supabaseUser = _supabase.auth.currentUser;
+            if (supabaseUser != null) {
+              print('DEBUG MIGRATE: Using Supabase user as fallback');
+              // Create Firebase user silently in background
+              _createFirebaseUserInBackground(email, password);
+              return null; // Will be handled by Supabase session
+            }
+            return null;
+          }
+        }
+        print(
+            'DEBUG MIGRATE: ❌ Firebase creation failed: ${e.code} - ${e.message}');
+        return null;
+      }
+    } catch (e) {
+      print('DEBUG MIGRATE: ❌ Supabase login failed: $e');
+      return null;
+    }
+  }
+
+  // Create Firebase user in background (non-blocking)
+  static void _createFirebaseUserInBackground(String email, String password) {
+    Future.delayed(const Duration(seconds: 1), () async {
+      try {
+        await _auth.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+        print('DEBUG BG: Firebase user created in background');
+      } catch (_) {
+        // Silently fail in background
+      }
+    });
   }
 
   // Reset password
@@ -136,7 +436,7 @@ class AuthService {
     try {
       await _auth.sendPasswordResetEmail(email: email);
       print('Password reset email sent to $email');
-    } on FirebaseAuthException catch (e) {
+    } on fb.FirebaseAuthException catch (e) {
       print('Error sending password reset: ${e.code} - ${e.message}');
       throw Exception(_getErrorMessage(e.code));
     }
@@ -180,7 +480,7 @@ class AuthService {
         'company_name': companyName.isNotEmpty ? companyName : 'Company',
         'contact_number': contactNumber.isNotEmpty ? contactNumber : null,
         'gst_number': gstNumber.isNotEmpty ? gstNumber : null,
-        'created_at': user.metadata?.creationTime?.toIso8601String(),
+        'created_at': user.metadata.creationTime?.toIso8601String(),
       };
     } catch (error) {
       print('DEBUG: Error fetching business data: $error');
@@ -190,7 +490,7 @@ class AuthService {
         'email': user.email,
         'display_name': user.displayName ?? 'User',
         'contact_person': user.displayName ?? 'User',
-        'created_at': user.metadata?.creationTime?.toIso8601String(),
+        'created_at': user.metadata.creationTime?.toIso8601String(),
       };
     }
   }
@@ -205,7 +505,7 @@ class AuthService {
       'email': user.email,
       'display_name': user.displayName ?? 'User',
       'contact_person': user.displayName ?? 'User',
-      'created_at': user.metadata?.creationTime?.toIso8601String(),
+      'created_at': user.metadata.creationTime?.toIso8601String(),
     };
   }
 
@@ -263,10 +563,20 @@ class AuthService {
         return 'No account found with this email. Please sign up first.';
       case 'wrong-password':
         return 'Incorrect password. Please try again.';
+      case 'invalid-credential':
+        return 'Invalid email or password. Please check your credentials and try again.';
       case 'too-many-requests':
         return 'Too many login attempts. Please try again later.';
       default:
         return 'Authentication error: $code';
     }
+  }
+
+  static bool _isValidEmail(String email) {
+    // Basic email validation regex
+    final emailRegex = RegExp(
+      r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
+    );
+    return emailRegex.hasMatch(email);
   }
 }

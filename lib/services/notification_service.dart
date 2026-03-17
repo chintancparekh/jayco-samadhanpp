@@ -210,7 +210,9 @@ class NotificationService extends ChangeNotifier {
     notifyListeners();
   }
 
+  @override
   void dispose() {
     _notificationStreamController.close();
+    super.dispose();
   }
 }

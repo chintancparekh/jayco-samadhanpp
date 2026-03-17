@@ -5,11 +5,13 @@ import '../services/auth_service.dart';
 import '../services/notification_service.dart';
 import '../services/theme_service.dart';
 import '../services/translation_service.dart';
+import '../services/timezone_service.dart';
+import '../services/user_preference_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/translated_text.dart';
 import 'profile_page.dart';
 import 'login_page.dart';
-import 'notifications_page.dart';
+
 import 'support_center_page.dart';
 import 'privacy_policy_page.dart';
 import 'terms_of_service_page.dart';
@@ -24,15 +26,18 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   List<Map<String, dynamic>> _savedAccounts = [];
   String? _currentUserEmail;
+  String _selectedTimezone = TimezoneService.defaultTimezone;
   final NotificationService _notificationService = NotificationService();
   final ThemeService _themeService = ThemeService();
   final TranslationService _translationService = TranslationService();
+  final UserPreferenceService _userPreferenceService = UserPreferenceService();
 
   @override
   void initState() {
     super.initState();
     _loadSavedAccounts();
     _loadCurrentUser();
+    _loadUserTimezone();
     _notificationService.addListener(_onStateChanged);
     _themeService.addListener(_onStateChanged);
     _translationService.addListener(_onStateChanged);
@@ -55,6 +60,48 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _currentUserEmail = user?.email;
     });
+  }
+
+  Future<void> _loadUserTimezone() async {
+    try {
+      final tz = await _userPreferenceService.getUserTimezone();
+      if (mounted) {
+        setState(() {
+          _selectedTimezone = tz;
+        });
+      }
+    } catch (e) {
+      print('Error loading timezone: $e');
+    }
+  }
+
+  Future<void> _setUserTimezone(String timezone) async {
+    try {
+      final success = await _userPreferenceService.setUserTimezone(timezone);
+      if (success && mounted) {
+        setState(() {
+          _selectedTimezone = timezone;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Timezone changed to ${TimezoneService.getAvailableTimezones()[timezone]}',
+                style: GoogleFonts.inter()),
+            backgroundColor: Colors.green[600],
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      print('Error setting timezone: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save timezone', style: GoogleFonts.inter()),
+          backgroundColor: Colors.red[600],
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   Future<void> _loadSavedAccounts() async {
@@ -103,7 +150,7 @@ class _SettingsPageState extends State<SettingsPage> {
               backgroundColor: AppTheme.primaryOrange.withOpacity(0.1),
               child: Text(
                 email[0].toUpperCase(),
-                style: TextStyle(
+                style: const TextStyle(
                     color: AppTheme.primaryOrange, fontWeight: FontWeight.bold),
               ),
             ),
@@ -138,7 +185,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: AppTheme.primaryOrange, width: 2),
+              borderSide:
+                  const BorderSide(color: AppTheme.primaryOrange, width: 2),
             ),
             prefixIcon: const Icon(Icons.lock_outline),
           ),
@@ -361,6 +409,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 onChanged: (value) async {
                   await _themeService.toggleTheme();
                 },
+              ),
+              Divider(height: 1, color: isDark ? Colors.white24 : null),
+              _buildTimezoneTile(
+                cardColor: cardColor,
+                textColor: textColor,
+                subtitleColor: subtitleColor,
               ),
             ]),
             const SizedBox(height: 24),
@@ -635,13 +689,97 @@ class _SettingsPageState extends State<SettingsPage> {
       trailing: Switch(
         value: value,
         onChanged: onChanged,
-        activeColor: AppTheme.primaryOrange,
+        activeThumbColor: AppTheme.primaryOrange,
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
     );
   }
 
-  void _showSwitchAccountDialog() async {
+  Widget _buildTimezoneTile({
+    Color? cardColor,
+    Color? textColor,
+    Color? subtitleColor,
+  }) {
+    final timezones = TimezoneService.getAvailableTimezones();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppTheme.primaryOrange.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(Icons.access_time,
+                color: AppTheme.primaryOrange, size: 22),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Timezone',
+                  style: GoogleFonts.inter(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    color: textColor ?? Colors.grey[800],
+                  ),
+                ),
+                Text(
+                  'Select your region for timestamps',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    color: subtitleColor ?? Colors.grey[600],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              border: Border.all(color: AppTheme.primaryOrange),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: DropdownButton<String>(
+              value: _selectedTimezone,
+              underline: const SizedBox(),
+              items: timezones.entries
+                  .map((e) => DropdownMenuItem(
+                        value: e.key,
+                        child: Text(
+                          e.value.split(' - ')[0], // Just show timezone name
+                          style: GoogleFonts.inter(fontSize: 12),
+                        ),
+                      ))
+                  .toList(),
+              onChanged: (newTz) {
+                if (newTz != null && newTz != _selectedTimezone) {
+                  _setUserTimezone(newTz);
+                }
+              },
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                color: AppTheme.primaryOrange,
+              ),
+              icon: Icon(
+                Icons.arrow_drop_down,
+                color: AppTheme.primaryOrange,
+                size: 20,
+              ),
+              iconSize: 20,
+              isDense: true,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showSwitchAccountDialog() async {
     // First save current account
     await _saveCurrentAccount();
 
@@ -649,9 +787,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor = isDark ? const Color(0xFF121212) : Colors.white;
-    final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
     final textColor = isDark ? Colors.white : Colors.grey[800];
-    final subtitleColor = isDark ? Colors.grey[400] : Colors.grey[600];
     final handleColor = isDark ? Colors.grey[600] : Colors.grey[300];
     final dividerColor = isDark ? Colors.grey[800] : Colors.grey[300];
 
@@ -683,7 +819,8 @@ class _SettingsPageState extends State<SettingsPage> {
               padding: const EdgeInsets.all(20),
               child: Row(
                 children: [
-                  Icon(Icons.switch_account, color: AppTheme.primaryOrange),
+                  const Icon(Icons.switch_account,
+                      color: AppTheme.primaryOrange),
                   const SizedBox(width: 12),
                   Text(
                     'Switch Account',
