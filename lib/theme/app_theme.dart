@@ -96,6 +96,8 @@ class AppTheme {
         filled: true,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        labelStyle: const TextStyle(color: darkGrey),
+        hintStyle: const TextStyle(color: textGrey),
       ),
       cardTheme: CardThemeData(
         color: white,
@@ -182,8 +184,8 @@ class AppTheme {
         filled: true,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        labelStyle: const TextStyle(color: Colors.white70),
-        hintStyle: const TextStyle(color: Colors.white38),
+        labelStyle: const TextStyle(color: Colors.white),
+        hintStyle: const TextStyle(color: Colors.white60),
       ),
       cardTheme: CardThemeData(
         color: const Color(0xFF1E1E1E),

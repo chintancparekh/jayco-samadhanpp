@@ -42,7 +42,7 @@ class PrivacyPolicyPage extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.privacy_tip,
+                  const Icon(Icons.privacy_tip,
                       color: AppTheme.primaryOrange, size: 40),
                   const SizedBox(width: 16),
                   Expanded(
@@ -55,14 +55,6 @@ class PrivacyPolicyPage extends StatelessWidget {
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
                             color: textColor,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Last updated: January 2026',
-                          style: GoogleFonts.inter(
-                            fontSize: 13,
-                            color: subtitleColor,
                           ),
                         ),
                       ],

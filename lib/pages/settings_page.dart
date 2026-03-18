@@ -7,6 +7,7 @@ import '../services/theme_service.dart';
 import '../services/translation_service.dart';
 import '../services/timezone_service.dart';
 import '../services/user_preference_service.dart';
+import '../services/permission_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/translated_text.dart';
 import 'profile_page.dart';
@@ -419,6 +420,17 @@ class _SettingsPageState extends State<SettingsPage> {
             ]),
             const SizedBox(height: 24),
 
+            // Permissions Section
+            _buildSectionHeader('Permissions', textColor: subtitleColor),
+            const SizedBox(height: 12),
+            _buildPermissionsCard(
+              cardColor: cardColor,
+              textColor: textColor,
+              subtitleColor: subtitleColor,
+              isDark: isDark,
+            ),
+            const SizedBox(height: 24),
+
             // Support Section
             _buildSectionHeader('Support', textColor: subtitleColor),
             const SizedBox(height: 12),
@@ -712,7 +724,7 @@ class _SettingsPageState extends State<SettingsPage> {
               color: AppTheme.primaryOrange.withOpacity(0.1),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(Icons.access_time,
+            child: const Icon(Icons.access_time,
                 color: AppTheme.primaryOrange, size: 22),
           ),
           const SizedBox(width: 16),
@@ -765,7 +777,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 fontSize: 12,
                 color: AppTheme.primaryOrange,
               ),
-              icon: Icon(
+              icon: const Icon(
                 Icons.arrow_drop_down,
                 color: AppTheme.primaryOrange,
                 size: 20,
@@ -907,7 +919,7 @@ class _SettingsPageState extends State<SettingsPage> {
     VoidCallback? onRemove,
     bool isDark = false,
   }) {
-    final textColor = isDark ? Colors.white : Colors.grey[800];
+    final textColor = isDark ? Colors.white : Colors.black;
     final inactiveAvatarBg = isDark ? Colors.grey[700] : Colors.grey[200];
     final inactiveAvatarText = isDark ? Colors.grey[300] : Colors.grey[600];
 
@@ -964,6 +976,161 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildPermissionsCard({
+    required Color cardColor,
+    required Color? textColor,
+    required Color? subtitleColor,
+    required bool isDark,
+  }) {
+    return _buildSettingsCard(
+      cardColor: cardColor,
+      children: [
+        _buildPermissionTile(
+          icon: Icons.storage,
+          title: 'Storage',
+          subtitle: 'Manage document uploads',
+          textColor: textColor,
+          subtitleColor: subtitleColor,
+          permissionKey: PermissionService.storagePermKey,
+          onReset: () async {
+            await PermissionService.clearPermissionPreference(
+              PermissionService.storagePermKey,
+            );
+            setState(() {});
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Storage permission reset. You\'ll be asked again.',
+                    style: GoogleFonts.inter(),
+                  ),
+                  backgroundColor: Colors.blue[600],
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            }
+          },
+        ),
+        Divider(height: 1, color: isDark ? Colors.white24 : null),
+        _buildPermissionTile(
+          icon: Icons.photo_camera,
+          title: 'Camera',
+          subtitle: 'Take photos for reports',
+          textColor: textColor,
+          subtitleColor: subtitleColor,
+          permissionKey: PermissionService.cameraPermKey,
+          onReset: () async {
+            await PermissionService.clearPermissionPreference(
+              PermissionService.cameraPermKey,
+            );
+            setState(() {});
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Camera permission reset. You\'ll be asked again.',
+                    style: GoogleFonts.inter(),
+                  ),
+                  backgroundColor: Colors.blue[600],
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPermissionTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color? textColor,
+    required Color? subtitleColor,
+    required String permissionKey,
+    required VoidCallback onReset,
+  }) {
+    return FutureBuilder<bool?>(
+      future: PermissionService.getStoredPermissionPreference(permissionKey),
+      builder: (context, snapshot) {
+        final savedPref = snapshot.data;
+        final status = savedPref == true
+            ? 'Always Allowed'
+            : savedPref == false
+                ? 'Denied'
+                : 'Not Set';
+        final statusColor = savedPref == true
+            ? Colors.green[600]
+            : savedPref == false
+                ? Colors.red[600]
+                : Colors.grey[600];
+
+        return ListTile(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          leading: Icon(icon, color: AppTheme.primaryOrange),
+          title: Text(
+            title,
+            style: GoogleFonts.inter(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: textColor,
+            ),
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: GoogleFonts.inter(fontSize: 12, color: subtitleColor),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: statusColor!.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'Status: $status',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    color: statusColor,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          trailing: savedPref == true
+              ? PopupMenuButton<String>(
+                  onSelected: (value) {
+                    if (value == 'reset') {
+                      onReset();
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: 'reset',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.refresh, size: 18),
+                          const SizedBox(width: 10),
+                          Text('Reset Permission', style: GoogleFonts.inter()),
+                        ],
+                      ),
+                    ),
+                  ],
+                  child: Icon(Icons.more_vert, color: subtitleColor, size: 20),
+                )
+              : null,
+        );
+      },
     );
   }
 }

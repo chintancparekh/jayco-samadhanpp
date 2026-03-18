@@ -1,5 +1,8 @@
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:google_fonts/google_fonts.dart';
+import '../theme/app_theme.dart';
 
 class PermissionService {
   static const List<Permission> _requiredPermissions = [
@@ -9,6 +12,45 @@ class PermissionService {
     Permission.sms,
     Permission.phone,
   ];
+
+  // Preference keys (public for external access)
+  static const String storagePermKey = 'storage_permission_';
+  static const String cameraPermKey = 'camera_permission_';
+
+  /// Get stored permission preference (true = always allow, false = denied/revoked)
+  static Future<bool?> getStoredPermissionPreference(
+      String permissionKey) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(permissionKey);
+    } catch (e) {
+      print('Error getting permission preference: $e');
+      return null;
+    }
+  }
+
+  /// Save permission preference
+  static Future<void> savePermissionPreference(
+      String permissionKey, bool allowAlways) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(permissionKey, allowAlways);
+      print('DEBUG PERM: Saved preference $permissionKey = $allowAlways');
+    } catch (e) {
+      print('Error saving permission preference: $e');
+    }
+  }
+
+  /// Clear permission preference (resets to ask again)
+  static Future<void> clearPermissionPreference(String permissionKey) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(permissionKey);
+      print('DEBUG PERM: Cleared preference $permissionKey');
+    } catch (e) {
+      print('Error clearing permission preference: $e');
+    }
+  }
 
   /// Check if all required permissions are granted
   static Future<bool> areAllPermissionsGranted() async {
@@ -72,6 +114,106 @@ class PermissionService {
         false;
   }
 
+  /// Show enhanced permission dialog with "Only for Now" and "Always Allow" options
+  static Future<bool?> showEnhancedPermissionDialog(
+    BuildContext context,
+    String title,
+    String message,
+    String description,
+  ) async {
+    return await showDialog<bool?>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              const Icon(Icons.security, color: AppTheme.primaryOrange),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  message,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.blue.withOpacity(0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline,
+                          color: Colors.blue[600], size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          description,
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            color: Colors.blue[800],
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(null),
+              child: Text(
+                'Deny',
+                style: GoogleFonts.inter(color: Colors.red[600]),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(
+                'Only for Now',
+                style: GoogleFonts.inter(color: AppTheme.primaryOrange),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryOrange,
+                foregroundColor: Colors.white,
+              ),
+              child: Text(
+                'Always Allow',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   /// Handle camera permission specifically
   static Future<bool> requestCameraPermission(BuildContext context) async {
     final cameraStatus = await Permission.camera.status;
@@ -105,34 +247,99 @@ class PermissionService {
     return false;
   }
 
-  /// Handle storage permission specifically
+  /// Handle storage permission with persistent preference
   static Future<bool> requestStoragePermission(BuildContext context) async {
+    print('DEBUG PERM: Checking storage permission...');
     final storageStatus = await Permission.storage.status;
 
+    print('DEBUG PERM: Storage status: $storageStatus');
+
+    // Check if already granted by system
     if (storageStatus == PermissionStatus.granted) {
+      print('DEBUG PERM: ✓ Storage permission already granted by system');
       return true;
     }
 
-    if (storageStatus == PermissionStatus.denied) {
-      final shouldRequest = await showPermissionDialog(
+    // Check stored preference
+    final storedPref = await getStoredPermissionPreference(storagePermKey);
+
+    if (storedPref == true) {
+      // User previously chose "Always Allow"
+      print('DEBUG PERM: User previously chose "Always Allow"');
+      return true;
+    }
+
+    if (storageStatus == PermissionStatus.denied || storedPref == null) {
+      print('DEBUG PERM: Showing enhanced permission dialog...');
+
+      final result = await showEnhancedPermissionDialog(
         context,
         'Storage Permission',
-        'This app needs storage access to save and manage safety photos and documents.',
+        'This app needs storage access to upload and manage documents.',
+        'We never access your personal files. We only manage documents that you upload to the app. This helps us store and retrieve your business documents securely.',
       );
 
-      if (shouldRequest) {
+      if (result == null) {
+        // User clicked Deny
+        print('DEBUG PERM: User denied storage permission');
+        await savePermissionPreference(storagePermKey, false);
+        return false;
+      } else if (result == false) {
+        // User clicked "Only for Now"
+        // Allow upload this time WITHOUT requesting system permission
+        // Don't save preference, so it asks again on next app launch
+        print(
+            'DEBUG PERM: User chose "Only for Now" - allowing current upload');
+        return true;
+      } else {
+        // User clicked "Always Allow"
+        print('DEBUG PERM: User chose "Always Allow"');
+        await savePermissionPreference(storagePermKey, true);
         final status = await Permission.storage.request();
         return status == PermissionStatus.granted;
       }
     }
 
     if (storageStatus == PermissionStatus.permanentlyDenied) {
-      await showPermissionDialog(
-        context,
-        'Storage Permission Required',
-        'Storage permission was permanently denied. Please enable it in app settings.',
+      print('DEBUG PERM: Storage permission permanently denied');
+      await showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Icon(Icons.lock_outline, color: Colors.red[600]),
+              const SizedBox(width: 12),
+              Text(
+                'Permission Permanently Denied',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          content: Text(
+            'Storage permission was permanently denied. Please enable it in app settings to upload documents.',
+            style: GoogleFonts.inter(height: 1.5),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                openAppSettings();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryOrange,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Open Settings'),
+            ),
+          ],
+        ),
       );
-      await openAppSettings();
     }
 
     return false;

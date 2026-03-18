@@ -634,22 +634,74 @@ class _ChatBoxWidgetState extends State<_ChatBoxWidget> {
   String _getBotResponse(String message) {
     final lowerMessage = message.toLowerCase();
 
+    // Document-related queries
     if (lowerMessage.contains('document') || lowerMessage.contains('upload')) {
-      return 'You can upload documents from your Profile page. Go to Profile > Documents tab and use "From Documents" to pick files or "From Camera" to take a photo.';
-    } else if (lowerMessage.contains('help')) {
-      return 'I can help you with:\n• Document uploads\n• Account settings\n• Business profile\n• General queries\n\nJust type your question!';
-    } else if (lowerMessage.contains('profile') ||
-        lowerMessage.contains('account')) {
-      return 'You can view and edit your profile by tapping on the Profile card on the dashboard. Your business information and documents are all there.';
-    } else if (lowerMessage.contains('contact') ||
-        lowerMessage.contains('support')) {
-      return 'For direct support, you can email us at support@jayco.com or call +91-XXXXXXXXXX during business hours (9 AM - 6 PM IST).';
-    } else if (lowerMessage.contains('hi') || lowerMessage.contains('hello')) {
-      return 'Hello! How can I assist you today? Feel free to ask about documents, your profile, or any other queries.';
-    } else if (lowerMessage.contains('thank')) {
-      return 'You\'re welcome! Is there anything else I can help you with?';
-    } else {
-      return 'Thank you for your message. For specific queries, our support team will get back to you soon. Meanwhile, you can explore the app or ask me about documents, profile, or general help.';
+      return 'You can upload documents from your Profile page. Go to Profile > Documents tab and use "From Documents" to pick files or "From Camera" to take a photo. Supported formats: PDF, JPG, JPEG, PNG.';
+    }
+    // Folder/Organization queries
+    else if (lowerMessage.contains('folder') ||
+        lowerMessage.contains('organize')) {
+      return 'You can organize your documents by creating folders. In the Documents tab, click the folder icon and create new folders to organize your business documents efficiently.';
+    }
+    // Invoice/Payment related
+    else if (lowerMessage.contains('invoice') ||
+        lowerMessage.contains('payment') ||
+        lowerMessage.contains('billing')) {
+      return 'For invoice and payment-related queries, visit your profile and check the business billing section. You can view payment history and manage billing information there.';
+    }
+    // Feedback/Issue queries
+    else if (lowerMessage.contains('feedback') ||
+        lowerMessage.contains('issue') ||
+        lowerMessage.contains('report')) {
+      return 'We value your feedback! You can submit feedback, report issues, or suggestions through the Feedback tab. Your input helps us improve the app. Please describe your issue in detail.';
+    }
+    // Notification queries
+    else if (lowerMessage.contains('notification') ||
+        lowerMessage.contains('alert')) {
+      return 'You can manage notifications through Settings. Click the bell icon to view all notifications. We send updates about document uploads, approvals, and important app changes.';
+    }
+    // Feature/Functionality queries
+    else if (lowerMessage.contains('feature') ||
+        lowerMessage.contains('how to') ||
+        lowerMessage.contains('how do')) {
+      return 'I can help with:\n• Document uploads & organization\n• Profile management\n• Feedback submission\n• Account settings\n• Notifications\n• Folder creation\n\nWhat would you like to know more about?';
+    }
+    // Help request
+    else if (lowerMessage.contains('help')) {
+      return 'I can help you with:\n• Document uploads & management\n• Account settings & profile\n• Business information\n• Feedback submission\n• Folder organization\n• Notifications\n• General app queries\n\nJust type your question!';
+    }
+    // Profile/Account queries
+    else if (lowerMessage.contains('profile') ||
+        lowerMessage.contains('account') ||
+        lowerMessage.contains('business')) {
+      return 'You can view and edit your profile by tapping on the Profile card on the dashboard. Your business information, documents, and account settings are all there. You can update your business details anytime.';
+    }
+    // Contact/Support queries
+    else if (lowerMessage.contains('contact') ||
+        lowerMessage.contains('support') ||
+        lowerMessage.contains('talk to')) {
+      return 'For direct support, you can email us at support@jayco.com or call +91-XXXXXXXXXX during business hours (9 AM - 6 PM IST). You can also submit support tickets through the Support Center.';
+    }
+    // Greeting queries
+    else if (lowerMessage.contains('hi') ||
+        lowerMessage.contains('hello') ||
+        lowerMessage.contains('hey')) {
+      return 'Hello! 👋 Welcome to Jayco Support. How can I assist you today? Feel free to ask about documents, your profile, feedback, or any other app-related queries.';
+    }
+    // Gratitude queries
+    else if (lowerMessage.contains('thank') ||
+        lowerMessage.contains('thanks')) {
+      return 'You\'re welcome! 😊 Is there anything else I can help you with? I\'m here to assist with any questions about the app.';
+    }
+    // Goodbyes
+    else if (lowerMessage.contains('bye') ||
+        lowerMessage.contains('goodbye') ||
+        lowerMessage.contains('see you')) {
+      return 'Thank you for using Jayco! If you have any questions in the future, just reach out. Have a great day!';
+    }
+    // Default response
+    else {
+      return 'Thank you for your message! That\'s a great question. For specific queries or detailed assistance, please contact our support team at support@jayco.com or explore the Support Center in the app. You can also ask me about documents, profile, feedback, or other app features.';
     }
   }
 

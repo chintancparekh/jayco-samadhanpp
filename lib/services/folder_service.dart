@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth_service.dart';
+import 'notification_service.dart';
 
 class FolderService {
   static final SupabaseClient _supabase = Supabase.instance.client;
@@ -47,6 +48,14 @@ class FolderService {
           .single();
 
       print('Folder created successfully: ${result['id']}');
+
+      // Send notification
+      final notificationService = NotificationService();
+      await notificationService.notifySuccess(
+        'Folder Created',
+        '"${result['name']}" has been created',
+      );
+
       return result;
     } catch (e) {
       print('Error creating folder: $e');
@@ -292,28 +301,58 @@ class FolderService {
   /// Delete folder (only if empty)
   static Future<bool> deleteFolder(String folderId) async {
     try {
-      // Check if folder has subfolders
-      final subfolders = await getUserFolders(parentFolderId: folderId);
-      if (subfolders.isNotEmpty) {
-        print('Error: Cannot delete folder with subfolders');
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
+        print('ERROR FOLDER: No authenticated user');
         return false;
       }
 
-      // Check if folder has documents
-      final documents = await _supabase
-          .from('business_documents')
+      print('DEBUG FOLDER: Deleting folder: $folderId for user: $userId');
+
+      // Verify folder ownership
+      final folder = await _supabase
+          .from('document_folders')
           .select()
-          .eq('folder_id', folderId);
+          .eq('id', folderId)
+          .eq('user_id', userId)
+          .maybeSingle();
 
-      if (documents.isNotEmpty) {
-        print('Error: Cannot delete folder with documents');
+      if (folder == null) {
+        print('ERROR FOLDER: Folder not found or does not belong to user');
         return false;
       }
 
-      // Delete folder
-      await _supabase.from('document_folders').delete().eq('id', folderId);
+      // Delete the folder (RLS policy enforces user ownership)
+      await _supabase
+          .from('document_folders')
+          .delete()
+          .eq('id', folderId)
+          .eq('user_id', userId);
 
-      print('Folder deleted successfully');
+      print('DEBUG FOLDER: ✓ Folder deleted from database');
+
+      // Verify deletion
+      await Future.delayed(const Duration(milliseconds: 300));
+      final verify = await _supabase
+          .from('document_folders')
+          .select()
+          .eq('id', folderId)
+          .maybeSingle();
+
+      if (verify != null) {
+        print('ERROR FOLDER: Folder still exists after delete');
+        return false;
+      }
+
+      print('DEBUG FOLDER: ✓ Folder deletion verified');
+
+      // Send notification for successful deletion
+      final notificationService = NotificationService();
+      await notificationService.notifySuccess(
+        'Folder Deleted',
+        '"${folder['name']}" has been permanently deleted',
+      );
+
       return true;
     } catch (e) {
       print('Error deleting folder: $e');
@@ -321,37 +360,163 @@ class FolderService {
     }
   }
 
-  /// Force delete folder and move its contents to parent or root
-  static Future<bool> deleteFolderForced(
-    String folderId,
-    String? targetFolderId,
-  ) async {
+  /// Delete folder with all its contents (cascade delete)
+  static Future<Map<String, dynamic>> deleteFolderWithContents(
+      String folderId) async {
+    final result = {
+      'success': false,
+      'documentsDeleted': 0,
+      'foldersDeleted': 0,
+      'message': ''
+    };
+
     try {
-      // Move all documents in this folder to target folder
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
+        print('ERROR FOLDER: No authenticated user');
+        result['message'] = 'User not authenticated';
+        return result;
+      }
+
+      print('DEBUG FOLDER: Cascade deleting folder: $folderId');
+
+      // Get all documents in this folder
       final documents = await _supabase
           .from('business_documents')
           .select()
-          .eq('folder_id', folderId);
+          .eq('folder_id', folderId)
+          .eq('user_id', userId);
 
+      print('DEBUG FOLDER: Found ${documents.length} documents to delete');
+
+      // Delete each document
+      int docsDeleted = 0;
       for (var doc in documents) {
-        await _supabase
-            .from('business_documents')
-            .update({'folder_id': targetFolderId}).eq('id', doc['id']);
+        try {
+          final success =
+              await _deleteDocumentCompletely(doc['id'].toString(), userId);
+          if (success) docsDeleted++;
+        } catch (e) {
+          print('WARNING FOLDER: Error deleting document ${doc['id']}: $e');
+        }
       }
 
-      // Move all subfolders to target
+      result['documentsDeleted'] = docsDeleted;
+
+      // Get all subfolders
       final subfolders = await getUserFolders(parentFolderId: folderId);
+
+      print('DEBUG FOLDER: Found ${subfolders.length} subfolders to delete');
+
+      // Recursively delete subfolders
+      int foldersDeleted = 0;
       for (var subfolder in subfolders) {
-        await moveFolder(subfolder['id'], targetFolderId);
+        try {
+          final subResult = await deleteFolderWithContents(subfolder['id']);
+          if (subResult['success']) {
+            foldersDeleted++;
+            foldersDeleted += (subResult['foldersDeleted'] as int);
+          }
+        } catch (e) {
+          print('WARNING FOLDER: Error deleting subfolder: $e');
+        }
       }
 
-      // Delete the folder
-      await _supabase.from('document_folders').delete().eq('id', folderId);
+      result['foldersDeleted'] = foldersDeleted;
 
-      print('Folder and contents moved successfully');
+      // Now delete the folder itself (RLS policy enforces user ownership)
+      await _supabase
+          .from('document_folders')
+          .delete()
+          .eq('id', folderId)
+          .eq('user_id', userId);
+
+      print('DEBUG FOLDER: ✓ Folder deleted successfully');
+
+      // Verify deletion
+      await Future.delayed(const Duration(milliseconds: 300));
+      final verify = await _supabase
+          .from('document_folders')
+          .select()
+          .eq('id', folderId)
+          .maybeSingle();
+
+      if (verify != null) {
+        result['message'] =
+            'Folder structure deleted but some operations may have failed';
+        result['success'] = false;
+        return result;
+      }
+
+      result['success'] = true;
+      result['message'] =
+          'Folder and ${result['documentsDeleted']} document(s) permanently deleted';
+      print('DEBUG FOLDER: ✓ Cascade delete completed successfully');
+
+      // Send notification for cascade delete
+      final notificationService = NotificationService();
+      await notificationService.notifySuccess(
+        'Folder Deleted',
+        '${result['documentsDeleted']} file(s) permanently removed',
+      );
+
+      return result;
+    } catch (e) {
+      print('ERROR FOLDER: Error in cascade delete: $e');
+      result['message'] = 'Error during deletion: ${e.toString()}';
+      return result;
+    }
+  }
+
+  /// Helper method to completely delete a document (used by cascade delete)
+  static Future<bool> _deleteDocumentCompletely(
+      String documentId, String userId) async {
+    try {
+      // Get document info
+      final doc = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('id', documentId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+      if (doc == null) {
+        print('Document not found for deletion: $documentId');
+        return false;
+      }
+
+      final storagePath = doc['storage_path'] ?? '';
+
+      // Delete from storage
+      if (storagePath.isNotEmpty) {
+        try {
+          await _supabase.storage.from('documents').remove([storagePath]);
+        } catch (e) {
+          print('Warning: Could not delete from storage: $e');
+        }
+      }
+
+      // Delete from database (RLS policy enforces user ownership)
+      await _supabase
+          .from('business_documents')
+          .delete()
+          .eq('id', documentId)
+          .eq('user_id', userId);
+
+      // Delete conversion record if exists with RLS
+      try {
+        await _supabase
+            .from('pdf_conversions')
+            .delete()
+            .eq('pdf_document_id', documentId)
+            .eq('user_id', userId);
+      } catch (e) {
+        print('DEBUG: No conversion record to delete');
+      }
+
       return true;
     } catch (e) {
-      print('Error force deleting folder: $e');
+      print('Error in _deleteDocumentCompletely: $e');
       return false;
     }
   }

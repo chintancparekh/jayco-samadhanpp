@@ -181,6 +181,154 @@ class NotificationService extends ChangeNotifier {
     );
   }
 
+  Future<void> notifyWarning(String title, String message) async {
+    await addNotification(
+      title: title,
+      message: message,
+      type: NotificationType.warning,
+    );
+  }
+
+  // =========================================================================
+  // FEEDBACK NOTIFICATIONS
+  // =========================================================================
+
+  Future<void> notifyFeedbackSubmitted(String category) async {
+    await addNotification(
+      title: 'Feedback Submitted',
+      message: 'Your $category feedback has been submitted successfully.',
+      type: NotificationType.success,
+    );
+  }
+
+  Future<void> notifyFeedbackStatusChanged(String status) async {
+    await addNotification(
+      title: 'Feedback Status Updated',
+      message: 'Your feedback has been marked as "$status".',
+      type: NotificationType.action,
+      actionRoute: '/feedback',
+    );
+  }
+
+  Future<void> notifyFeedbackDeleted() async {
+    await addNotification(
+      title: 'Feedback Deleted',
+      message: 'Your feedback has been permanently deleted.',
+      type: NotificationType.info,
+    );
+  }
+
+  // =========================================================================
+  // DOCUMENT NOTIFICATIONS
+  // =========================================================================
+
+  Future<void> notifyDocumentUploaded(String documentName) async {
+    await addNotification(
+      title: 'Document Uploaded',
+      message: '$documentName has been uploaded successfully.',
+      type: NotificationType.success,
+      actionRoute: '/documents',
+    );
+  }
+
+  Future<void> notifyDocumentDeleted(String documentName) async {
+    await addNotification(
+      title: 'Document Deleted',
+      message: '$documentName has been deleted.',
+      type: NotificationType.info,
+    );
+  }
+
+  Future<void> notifyDocumentMoved(
+      String documentName, String folderName) async {
+    await addNotification(
+      title: 'Document Moved',
+      message: '$documentName moved to $folderName.',
+      type: NotificationType.info,
+      actionRoute: '/documents',
+    );
+  }
+
+  Future<void> notifyDocumentShared(String documentName) async {
+    await addNotification(
+      title: 'Document Shared',
+      message: '$documentName has been shared.',
+      type: NotificationType.success,
+      actionRoute: '/documents',
+    );
+  }
+
+  // =========================================================================
+  // ACCOUNT NOTIFICATIONS
+  // =========================================================================
+
+  Future<void> notifyAccountUpdated(String fieldName) async {
+    await addNotification(
+      title: 'Account Updated',
+      message: 'Your $fieldName has been updated.',
+      type: NotificationType.info,
+    );
+  }
+
+  Future<void> notifyPermissionChanged(
+      String permissionName, bool granted) async {
+    final action = granted ? 'granted' : 'revoked';
+    await addNotification(
+      title: 'Permission $action',
+      message: '$permissionName permission has been $action.',
+      type: NotificationType.warning,
+    );
+  }
+
+  // =========================================================================
+  // SYSTEM NOTIFICATIONS
+  // =========================================================================
+
+  Future<void> notifyStorageWarning(String usage) async {
+    await addNotification(
+      title: 'Storage Quota',
+      message: 'You are using $usage of your storage quota.',
+      type: NotificationType.warning,
+      actionRoute: '/documents',
+    );
+  }
+
+  Future<void> notifyFeatureAnnouncement(String feature) async {
+    await addNotification(
+      title: 'New Feature',
+      message: feature,
+      type: NotificationType.action,
+    );
+  }
+
+  Future<void> notifyMaintenanceAlert(String message) async {
+    await addNotification(
+      title: 'Maintenance Alert',
+      message: message,
+      type: NotificationType.warning,
+    );
+  }
+
+  // =========================================================================
+  // ERROR NOTIFICATIONS
+  // =========================================================================
+
+  Future<void> notifyUploadFailed(String documentName, String reason) async {
+    await addNotification(
+      title: 'Upload Failed',
+      message: '$documentName failed to upload: $reason',
+      type: NotificationType.error,
+    );
+  }
+
+  Future<void> notifyOperationFailed(String operation, String reason) async {
+    await addNotification(
+      title: '$operation Failed',
+      message: reason,
+      type: NotificationType.error,
+    );
+  }
+
   Future<void> markAsRead(String notificationId) async {
     final index = _notifications.indexWhere((n) => n.id == notificationId);
     if (index != -1) {

@@ -5,13 +5,14 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import '../../services/feedback_service.dart';
 import '../../services/document_service.dart';
 import '../../theme/app_theme.dart';
 
 class FeedbackTab extends StatefulWidget {
-  const FeedbackTab({Key? key}) : super(key: key);
+  const FeedbackTab({super.key});
 
   @override
   State<FeedbackTab> createState() => _FeedbackTabState();
@@ -19,10 +20,11 @@ class FeedbackTab extends StatefulWidget {
 
 class _FeedbackTabState extends State<FeedbackTab> {
   final TextEditingController _commentController = TextEditingController();
-  String _selectedSentiment = 'query';
-  List<String> _attachedImagePaths = [];
-  List<Uint8List> _attachedImageBytes = [];
-  List<Map<String, dynamic>> _linkedDocuments = [];
+  String _selectedSentiment = 'complaint';
+  String _statusFilter = 'all'; // Filter: all, pending, resolved, closed
+  final List<String> _attachedImagePaths = [];
+  final List<Uint8List> _attachedImageBytes = [];
+  final List<Map<String, dynamic>> _linkedDocuments = [];
   bool _isSubmitting = false;
   bool _isSyncing = false;
   List<Map<String, dynamic>> _feedbackHistory = [];
@@ -236,7 +238,7 @@ class _FeedbackTabState extends State<FeedbackTab> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Row(
           children: [
-            Icon(Icons.description, color: AppTheme.primaryOrange),
+            const Icon(Icons.description, color: AppTheme.primaryOrange),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -377,22 +379,43 @@ class _FeedbackTabState extends State<FeedbackTab> {
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.image,
         allowMultiple: true,
+        withData: true, // IMPORTANT: Get file bytes on all platforms
       );
 
       if (result != null) {
+        int addedCount = 0;
         for (var file in result.files) {
           final bytes = file.bytes;
-          if (bytes != null) {
+          print(
+              'DEBUG GALLERY: File ${file.name}, bytes=${bytes?.length ?? 0}');
+
+          if (bytes != null && bytes.isNotEmpty) {
             setState(() {
               _attachedImageBytes.add(bytes);
               _attachedImagePaths.add(file.name);
+              addedCount++;
             });
+          } else if (file.path != null) {
+            // Fallback: read from file path if bytes not available
+            try {
+              final fileBytes = await File(file.path!).readAsBytes();
+              setState(() {
+                _attachedImageBytes.add(fileBytes);
+                _attachedImagePaths.add(file.name);
+                addedCount++;
+              });
+            } catch (e) {
+              print('DEBUG GALLERY: Error reading file: $e');
+            }
           }
         }
         print(
-            'DEBUG FEEDBACK: Added ${result.files.length} images from gallery');
+            'DEBUG FEEDBACK: Successfully added $addedCount images from gallery');
+      } else {
+        print('DEBUG GALLERY: No files selected');
       }
     } catch (e) {
+      print('DEBUG GALLERY: Error picking images: $e');
       _showErrorMessage('Error picking images: $e');
     }
   }
@@ -442,16 +465,29 @@ class _FeedbackTabState extends State<FeedbackTab> {
 
     try {
       // Upload images to storage
+      print(
+          'DEBUG SUBMIT: Starting submission with ${_attachedImageBytes.length} images and ${_attachedImagePaths.length} image paths');
+
       List<String> uploadedPaths = [];
       for (int i = 0; i < _attachedImageBytes.length; i++) {
+        print(
+            'DEBUG SUBMIT: Uploading image $i/${_attachedImageBytes.length}: ${_attachedImagePaths[i]} (${_attachedImageBytes[i].length} bytes)');
+
         final uploadedPath = await FeedbackService.uploadFeedbackImage(
           fileName: _attachedImagePaths[i],
           fileBytes: _attachedImageBytes[i],
         );
+
         if (uploadedPath != null) {
+          print('DEBUG SUBMIT: ✓ Image $i uploaded: $uploadedPath');
           uploadedPaths.add(uploadedPath);
+        } else {
+          print('DEBUG SUBMIT: ✗ Image $i failed to upload');
         }
       }
+
+      print(
+          'DEBUG SUBMIT: Successfully uploaded ${uploadedPaths.length}/${_attachedImageBytes.length} images');
 
       // Try to submit feedback online
       final result = await FeedbackService.submitFeedback(
@@ -466,7 +502,7 @@ class _FeedbackTabState extends State<FeedbackTab> {
         _showSuccessMessage('✅ Issue submitted successfully!');
         _commentController.clear();
         setState(() {
-          _selectedSentiment = 'query';
+          _selectedSentiment = 'complaint';
           _attachedImagePaths.clear();
           _attachedImageBytes.clear();
           _linkedDocuments.clear();
@@ -492,7 +528,7 @@ class _FeedbackTabState extends State<FeedbackTab> {
         );
         _commentController.clear();
         setState(() {
-          _selectedSentiment = 'query';
+          _selectedSentiment = 'complaint';
           _attachedImagePaths.clear();
           _attachedImageBytes.clear();
           _linkedDocuments.clear();
@@ -640,10 +676,10 @@ class _FeedbackTabState extends State<FeedbackTab> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _buildSentimentChip('query', 'Support Request'),
-                        _buildSentimentChip('complaint', 'Bug Report'),
-                        _buildSentimentChip('suggestion', 'Enhancement'),
-                        _buildSentimentChip('general', 'General Issue'),
+                        _buildSentimentChip('complaint', 'Report Issue'),
+                        _buildSentimentChip('suggestion', 'Suggestion'),
+                        _buildSentimentChip('query', 'Question/Query'),
+                        _buildSentimentChip('general', 'General Feedback'),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -931,17 +967,54 @@ class _FeedbackTabState extends State<FeedbackTab> {
             const SizedBox(height: 28),
 
             // Issue History Section
-            Text(
-              'Issue History',
-              style: GoogleFonts.inter(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Issue History',
+                  style: GoogleFonts.inter(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (_feedbackHistory.isNotEmpty)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.grey[200],
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${_getFilteredFeedback().length}/${_feedbackHistory.length}',
+                      style: GoogleFonts.inter(
+                          fontSize: 12, color: AppTheme.primaryOrange),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 12),
 
+            // Status Filter Chips
+            if (_feedbackHistory.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _buildStatusChip('all', 'All'),
+                    const SizedBox(width: 8),
+                    _buildStatusChip('pending', 'Pending'),
+                    const SizedBox(width: 8),
+                    _buildStatusChip('resolved', 'Resolved'),
+                    const SizedBox(width: 8),
+                    _buildStatusChip('closed', 'Closed'),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 12),
+
             if (_isLoadingHistory)
-              Center(
+              const Center(
                 child: CircularProgressIndicator(
                   color: AppTheme.primaryOrange,
                 ),
@@ -968,18 +1041,73 @@ class _FeedbackTabState extends State<FeedbackTab> {
                   ],
                 ),
               )
+            else if (_getFilteredFeedback().isEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                alignment: Alignment.center,
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.filter_list_outlined,
+                      size: 48,
+                      color: Colors.grey[400],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'No issues match this filter',
+                      style: GoogleFonts.inter(
+                        color: Colors.grey[600],
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+              )
             else
               ListView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                itemCount: _feedbackHistory.length,
+                itemCount: _getFilteredFeedback().length,
                 itemBuilder: (context, index) {
-                  final feedback = _feedbackHistory[index];
+                  final feedback = _getFilteredFeedback()[index];
                   return _buildFeedbackCard(feedback);
                 },
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Filter feedback based on selected status
+  List<Map<String, dynamic>> _getFilteredFeedback() {
+    if (_statusFilter == 'all') {
+      return _feedbackHistory;
+    }
+    return _feedbackHistory
+        .where((feedback) => (feedback['status'] ?? 'pending') == _statusFilter)
+        .toList();
+  }
+
+  Widget _buildStatusChip(String value, String label) {
+    final isSelected = _statusFilter == value;
+    return FilterChip(
+      label: Text(label, style: GoogleFonts.inter()),
+      selected: isSelected,
+      onSelected: (selected) {
+        setState(() => _statusFilter = value);
+      },
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF2C2C2C)
+          : Colors.white,
+      selectedColor: FeedbackService.getStatusColor(value),
+      labelStyle: GoogleFonts.inter(
+        color: isSelected
+            ? Colors.white
+            : (Theme.of(context).brightness == Brightness.dark
+                ? Colors.white
+                : Colors.black87),
+        fontWeight: FontWeight.w500,
       ),
     );
   }
@@ -1005,10 +1133,16 @@ class _FeedbackTabState extends State<FeedbackTab> {
       onSelected: (selected) {
         setState(() => _selectedSentiment = value);
       },
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF2C2C2C)
+          : Colors.white,
       selectedColor: FeedbackService.getSentimentColor(value),
       labelStyle: GoogleFonts.inter(
-        color: isSelected ? Colors.white : Colors.black87,
+        color: isSelected
+            ? Colors.white
+            : (Theme.of(context).brightness == Brightness.dark
+                ? Colors.white
+                : Colors.black87),
         fontWeight: FontWeight.w500,
       ),
     );
@@ -1031,9 +1165,10 @@ class _FeedbackTabState extends State<FeedbackTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header: Sentiment, Status, Date
+            // Header: Sentiment, Status, Date, Actions
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Row(
                   children: [
@@ -1053,22 +1188,162 @@ class _FeedbackTabState extends State<FeedbackTab> {
                     ),
                   ],
                 ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: FeedbackService.getStatusColor(status)
-                        .withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    status[0].toUpperCase() + status.substring(1),
-                    style: GoogleFonts.inter(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: FeedbackService.getStatusColor(status),
+                Row(
+                  children: [
+                    // Status Badge
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: FeedbackService.getStatusColor(status)
+                            .withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        status[0].toUpperCase() + status.substring(1),
+                        style: GoogleFonts.inter(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: FeedbackService.getStatusColor(status),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    // Action Menu
+                    PopupMenuButton<String>(
+                      icon: Icon(Icons.more_vert,
+                          size: 18, color: Colors.grey[600]),
+                      onSelected: (choice) async {
+                        if (choice == 'delete') {
+                          // Confirm delete
+                          final result = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('Delete Issue?'),
+                              content: const Text(
+                                'This action cannot be undone. Are you sure you want to delete this issue?',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.pop(context, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: Text('Delete',
+                                      style: TextStyle(color: Colors.red[600])),
+                                ),
+                              ],
+                            ),
+                          );
+
+                          if (result == true) {
+                            final success =
+                                await FeedbackService.deleteFeedback(
+                                    feedback['id']);
+                            if (success) {
+                              _loadFeedbackHistory();
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                        'Issue deleted successfully'),
+                                    backgroundColor: Colors.green[600],
+                                  ),
+                                );
+                              }
+                            } else {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                        'Failed to delete issue. Please try again.'),
+                                    backgroundColor: Colors.red[600],
+                                  ),
+                                );
+                              }
+                            }
+                          }
+                        } else if (choice.startsWith('status:')) {
+                          final newStatus = choice.substring(7);
+                          final success =
+                              await FeedbackService.updateFeedbackStatus(
+                                  feedback['id'], newStatus);
+                          if (success) {
+                            _loadFeedbackHistory();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                      'Status updated to ${newStatus[0].toUpperCase() + newStatus.substring(1)}'),
+                                  backgroundColor: Colors.green[600],
+                                ),
+                              );
+                            }
+                          } else {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: const Text(
+                                      'Failed to update status. Please try again.'),
+                                  backgroundColor: Colors.red[600],
+                                ),
+                              );
+                            }
+                          }
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        if (status != 'resolved')
+                          const PopupMenuItem<String>(
+                            value: 'status:resolved',
+                            child: Row(
+                              children: [
+                                Icon(Icons.check_circle_outline, size: 18),
+                                SizedBox(width: 8),
+                                Text('Mark Resolved'),
+                              ],
+                            ),
+                          ),
+                        if (status != 'closed')
+                          const PopupMenuItem<String>(
+                            value: 'status:closed',
+                            child: Row(
+                              children: [
+                                Icon(Icons.done_all, size: 18),
+                                SizedBox(width: 8),
+                                Text('Mark Closed'),
+                              ],
+                            ),
+                          ),
+                        if (status != 'pending')
+                          const PopupMenuItem<String>(
+                            value: 'status:pending',
+                            child: Row(
+                              children: [
+                                Icon(Icons.schedule, size: 18),
+                                SizedBox(width: 8),
+                                Text('Mark Pending'),
+                              ],
+                            ),
+                          ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem<String>(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline,
+                                  size: 18, color: Colors.red),
+                              SizedBox(width: 8),
+                              Text('Delete',
+                                  style: TextStyle(color: Colors.red)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1080,6 +1355,9 @@ class _FeedbackTabState extends State<FeedbackTab> {
               style: GoogleFonts.inter(
                 fontSize: 13,
                 height: 1.5,
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : Colors.black87,
               ),
             ),
             const SizedBox(height: 10),
@@ -1101,16 +1379,29 @@ class _FeedbackTabState extends State<FeedbackTab> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: Colors.grey[100],
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF3C3C3C)
+                          : Colors.grey[100],
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.grey[300]!),
+                      border: Border.all(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? Colors.grey[700]!
+                            : Colors.grey[300]!,
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: attachmentPaths.asMap().entries.map((entry) {
                         final idx = entry.key;
                         final path = entry.value;
-                        final fileName = path.split('/').last;
+
+                        // Extract filename properly - handle both URLs and file paths
+                        String fileName = path.split('/').last;
+                        // Remove query parameters if any (from URL)
+                        if (fileName.contains('?')) {
+                          fileName = fileName.split('?').first;
+                        }
+
                         final isImage = _isImageFile(fileName);
 
                         return Padding(
@@ -1125,15 +1416,33 @@ class _FeedbackTabState extends State<FeedbackTab> {
                                   height: 50,
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(4),
-                                    child: Image.network(
-                                      FeedbackService.getFeedbackImageUrl(
-                                              path) ??
-                                          '',
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Container(
-                                        color: Colors.grey[300],
-                                        child: const Icon(Icons.image),
-                                      ),
+                                    child: Builder(
+                                      builder: (_) {
+                                        print(
+                                            'DEBUG HISTORY: Loading image from URL: $path');
+                                        return Image.network(
+                                          path,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (ctx, error, stack) {
+                                            print(
+                                                'DEBUG HISTORY: Image load error for $path: $error');
+                                            return Container(
+                                              color: Colors.grey[300],
+                                              child: const Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(Icons.image, size: 20),
+                                                  SizedBox(height: 4),
+                                                  Text('Failed',
+                                                      style: TextStyle(
+                                                          fontSize: 8)),
+                                                ],
+                                              ),
+                                            );
+                                          },
+                                        );
+                                      },
                                     ),
                                   ),
                                 )
@@ -1161,6 +1470,10 @@ class _FeedbackTabState extends State<FeedbackTab> {
                                       style: GoogleFonts.inter(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w500,
+                                        color: Theme.of(context).brightness ==
+                                                Brightness.dark
+                                            ? Colors.white
+                                            : Colors.black87,
                                       ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -1169,7 +1482,10 @@ class _FeedbackTabState extends State<FeedbackTab> {
                                       _getFileTypeLabel(fileName),
                                       style: GoogleFonts.inter(
                                         fontSize: 10,
-                                        color: Colors.grey[600],
+                                        color: Theme.of(context).brightness ==
+                                                Brightness.dark
+                                            ? Colors.white54
+                                            : Colors.grey[600],
                                       ),
                                     ),
                                   ],
@@ -1180,15 +1496,24 @@ class _FeedbackTabState extends State<FeedbackTab> {
                                   message: 'View File',
                                   child: GestureDetector(
                                     onTap: () async {
-                                      final url =
-                                          FeedbackService.getFeedbackImageUrl(
-                                              path);
-                                      if (url != null &&
-                                          await canLaunchUrl(Uri.parse(url))) {
+                                      // path is now the full URL
+                                      if (await canLaunchUrl(Uri.parse(path))) {
                                         await launchUrl(
-                                          Uri.parse(url),
+                                          Uri.parse(path),
                                           mode: LaunchMode.externalApplication,
                                         );
+                                      } else {
+                                        if (mounted) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                  'Could not open file',
+                                                  style: GoogleFonts.inter()),
+                                              backgroundColor: Colors.red[600],
+                                            ),
+                                          );
+                                        }
                                       }
                                     },
                                     child: Icon(
@@ -1284,12 +1609,96 @@ class _FeedbackTabState extends State<FeedbackTab> {
                               // View Button
                               GestureDetector(
                                 onTap: () async {
-                                  if (storagePath != null) {
-                                    final url =
-                                        await DocumentService.getDocumentUrl(
-                                            storagePath);
-                                    if (url != null &&
-                                        await canLaunchUrl(Uri.parse(url))) {
+                                  if (storagePath == null ||
+                                      storagePath.isEmpty) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Document path not found',
+                                          style: GoogleFonts.inter(),
+                                        ),
+                                        backgroundColor: Colors.red[600],
+                                      ),
+                                    );
+                                    return;
+                                  }
+
+                                  // Detect if it's an image
+                                  final fileExt =
+                                      fileName.toLowerCase().split('.').last;
+                                  final isImage = [
+                                    'jpg',
+                                    'jpeg',
+                                    'png',
+                                    'gif',
+                                    'webp'
+                                  ].contains(fileExt);
+
+                                  final url =
+                                      await DocumentService.getDocumentUrl(
+                                          storagePath);
+
+                                  if (url == null || url.isEmpty) {
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Failed to load document',
+                                            style: GoogleFonts.inter(),
+                                          ),
+                                          backgroundColor: Colors.red[600],
+                                        ),
+                                      );
+                                    }
+                                    return;
+                                  }
+
+                                  // Show image preview for images
+                                  if (isImage && mounted) {
+                                    showDialog(
+                                      context: context,
+                                      builder: (context) => AlertDialog(
+                                        title: Text(fileName,
+                                            style: GoogleFonts.inter()),
+                                        content: SizedBox(
+                                          width: double.maxFinite,
+                                          child: SingleChildScrollView(
+                                            child: Image.network(
+                                              url,
+                                              fit: BoxFit.contain,
+                                              errorBuilder:
+                                                  (context, error, stackTrace) {
+                                                return Text(
+                                                  'Unable to load preview',
+                                                  style: GoogleFonts.inter(),
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.of(context).pop(),
+                                            child: const Text('Close'),
+                                          ),
+                                          ElevatedButton.icon(
+                                            onPressed: () {
+                                              Navigator.of(context).pop();
+                                              launchUrl(Uri.parse(url),
+                                                  mode: LaunchMode
+                                                      .externalApplication);
+                                            },
+                                            icon: const Icon(Icons.download),
+                                            label: const Text('Download'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  } else {
+                                    // For non-images, try to open externally
+                                    if (await canLaunchUrl(Uri.parse(url))) {
                                       await launchUrl(
                                         Uri.parse(url),
                                         mode: LaunchMode.externalApplication,
@@ -1365,12 +1774,15 @@ class _FeedbackTabState extends State<FeedbackTab> {
     final ext = fileName.toLowerCase();
     if (ext.endsWith('.pdf')) return Colors.red[600]!;
     if (ext.endsWith('.doc') || ext.endsWith('.docx')) return Colors.blue[600]!;
-    if (ext.endsWith('.xls') || ext.endsWith('.xlsx'))
+    if (ext.endsWith('.xls') || ext.endsWith('.xlsx')) {
       return Colors.green[600]!;
-    if (ext.endsWith('.ppt') || ext.endsWith('.pptx'))
+    }
+    if (ext.endsWith('.ppt') || ext.endsWith('.pptx')) {
       return Colors.orange[600]!;
-    if (ext.endsWith('.zip') || ext.endsWith('.rar'))
+    }
+    if (ext.endsWith('.zip') || ext.endsWith('.rar')) {
       return Colors.purple[600]!;
+    }
     return Colors.grey[600]!;
   }
 

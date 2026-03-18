@@ -3,11 +3,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:http/http.dart' as http;
@@ -568,27 +566,38 @@ class _DocumentsPageState extends State<DocumentsPage>
 
   Future<void> _uploadDocumentManually() async {
     try {
+      print('DEBUG: Starting document upload...');
+
       // Request storage permission on mobile
       if (!kIsWeb) {
+        print('DEBUG: Requesting storage permission for mobile...');
         final hasPermission =
             await PermissionService.requestStoragePermission(context);
+        print('DEBUG: Storage permission result: $hasPermission');
+
         if (!hasPermission) {
+          print('DEBUG: Storage permission denied, showing error');
           _showErrorMessage(
-              'Storage permission is required to upload documents');
+              'Storage permission is required to upload documents. Please enable it in app settings.');
           return;
         }
       }
 
+      print('DEBUG: Launching file picker...');
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
         allowMultiple: false,
-        withData: kIsWeb, // Required for web to get bytes
+        withData: true, // Always get bytes data for reliability
       );
+
+      print('DEBUG: File picker result: ${result != null}');
 
       if (result != null && result.files.isNotEmpty) {
         final pickedFile = result.files.single;
         final fileName = pickedFile.name;
+
+        print('DEBUG: File picked: $fileName');
 
         // Show folder selection first
         await _showUploadFolderSelectionDialog(
@@ -597,23 +606,34 @@ class _DocumentsPageState extends State<DocumentsPage>
               // Web: use bytes
               final bytes = pickedFile.bytes;
               if (bytes != null) {
+                print('DEBUG: Web upload with bytes: ${bytes.length}');
                 _showDocumentTypeSelectionWeb(bytes, fileName, selectedFolder);
               } else {
                 _showErrorMessage('Could not read file data');
               }
             } else {
-              // Mobile: use file path
-              if (pickedFile.path != null) {
+              // Mobile: prefer bytes if available, fallback to file path
+              if (pickedFile.bytes != null) {
+                print(
+                    'DEBUG: Mobile upload with bytes: ${pickedFile.bytes!.length}');
+                _showDocumentTypeSelectionWeb(
+                    pickedFile.bytes!, fileName, selectedFolder);
+              } else if (pickedFile.path != null) {
+                print(
+                    'DEBUG: Mobile upload with file path: ${pickedFile.path}');
                 final file = File(pickedFile.path!);
                 _showDocumentTypeSelection(file, fileName, selectedFolder);
               } else {
-                _showErrorMessage('Could not get file path');
+                _showErrorMessage('Could not read file data');
               }
             }
           },
         );
+      } else {
+        print('DEBUG: No file selected or picker cancelled');
       }
     } catch (e) {
+      print('ERROR: File picker exception: $e');
       _showErrorMessage('Error picking file: ${e.toString()}');
     }
   }
@@ -956,6 +976,17 @@ class _DocumentsPageState extends State<DocumentsPage>
     String? folderId,
   ) async {
     try {
+      print(
+          'DEBUG: Starting document upload - File: $fileName, Type: $docType');
+
+      // Validate bytes
+      if (fileBytes.isEmpty) {
+        _showErrorMessage('File is empty. Please select a valid file.');
+        return;
+      }
+
+      print('DEBUG: File size: ${fileBytes.length} bytes');
+
       showDialog(
         context: context,
         barrierDismissible: false,
@@ -967,11 +998,17 @@ class _DocumentsPageState extends State<DocumentsPage>
               const SizedBox(height: 16),
               Text('Uploading $fileName...',
                   textAlign: TextAlign.center, style: GoogleFonts.inter()),
+              const SizedBox(height: 8),
+              Text('Please wait...',
+                  textAlign: TextAlign.center,
+                  style:
+                      GoogleFonts.inter(fontSize: 12, color: Colors.grey[600])),
             ],
           ),
         ),
       );
 
+      print('DEBUG: Calling DocumentService.uploadDocument...');
       final success = await DocumentService.uploadDocument(
         fileBytes: fileBytes,
         fileName: fileName,
@@ -981,21 +1018,35 @@ class _DocumentsPageState extends State<DocumentsPage>
         sourceType: 'upload',
       );
 
+      print('DEBUG: Upload result - success: $success');
+
       if (mounted) Navigator.of(context).pop();
 
       if (success) {
+        print(
+            'DEBUG: Upload successful, showing success message and reloading documents');
         _showSuccessMessage('Document uploaded successfully!');
         NotificationService().notifySuccess(
           'Document Uploaded',
           '$docType has been uploaded successfully',
         );
-        _loadAllDocuments();
+        // Add a delay to ensure database is updated
+        await Future.delayed(const Duration(milliseconds: 800));
+        if (mounted) {
+          _loadAllDocuments();
+        }
       } else {
-        _showErrorMessage('Failed to upload document.');
+        print('DEBUG: Upload failed - server returned false');
+        _showErrorMessage(
+            'Failed to upload document. Please check your internet connection and try again.');
       }
     } catch (e) {
-      if (mounted) Navigator.of(context).pop();
-      _showErrorMessage('Upload error: ${e.toString()}');
+      print('ERROR: Upload exception - $e');
+      print('ERROR TYPE: ${e.runtimeType}');
+      if (mounted) {
+        Navigator.of(context).pop();
+        _showErrorMessage('Upload error: ${e.toString()}\n\nPlease try again.');
+      }
     }
   }
 
@@ -1574,7 +1625,8 @@ class _DocumentsPageState extends State<DocumentsPage>
     try {
       final doc = uploadedDocuments[index];
       final docType = doc['document_type'] ?? 'Document';
-      final success = await DocumentService.deleteDocument(doc['id']);
+      final success =
+          await DocumentService.deleteDocument(doc['id'].toString());
 
       if (success) {
         _showDeleteMessage('Document deleted successfully');
@@ -1599,6 +1651,10 @@ class _DocumentsPageState extends State<DocumentsPage>
       print('DEBUG VIEW: Document data: $doc');
       print('DEBUG VIEW: Document keys: ${doc.keys.toList()}');
 
+      final fileName = doc['file_name'] ?? 'Document';
+      final fileExt = fileName.toLowerCase().split('.').last;
+      final isImage = ['jpg', 'jpeg', 'png', 'gif', 'webp'].contains(fileExt);
+
       showDialog(
         context: context,
         barrierDismissible: false,
@@ -1620,8 +1676,7 @@ class _DocumentsPageState extends State<DocumentsPage>
       if (storagePath == null || storagePath.isEmpty) {
         if (mounted) Navigator.of(context).pop();
         print('DEBUG VIEW: ❌ Storage path is null or empty');
-        _showErrorMessage(
-            'Document path not found. Document may not be properly saved.');
+        _showErrorMessage('Document path not found. Please try again.');
         return;
       }
 
@@ -1632,41 +1687,125 @@ class _DocumentsPageState extends State<DocumentsPage>
       if (mounted) Navigator.of(context).pop();
 
       if (url != null && url.isNotEmpty) {
-        final uri = Uri.parse(url);
-
-        // On web, use platformDefault mode which opens in new tab
-        if (kIsWeb) {
-          final launched = await launchUrl(
-            uri,
-            mode: LaunchMode.platformDefault,
-            webOnlyWindowName: '_blank',
-          );
-          if (!launched) {
-            _showErrorMessage('Could not open document. Try copying the URL.');
+        // For images, show inline preview dialog
+        if (isImage) {
+          if (mounted) {
+            showDialog(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(fileName, style: GoogleFonts.inter()),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: SingleChildScrollView(
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.contain,
+                      loadingBuilder: (context, child, loadingProgress) {
+                        if (loadingProgress == null) return child;
+                        return SizedBox(
+                          height: 300,
+                          child: Center(
+                            child: CircularProgressIndicator(
+                              value: loadingProgress.expectedTotalBytes != null
+                                  ? loadingProgress.cumulativeBytesLoaded /
+                                      loadingProgress.expectedTotalBytes!
+                                  : null,
+                            ),
+                          ),
+                        );
+                      },
+                      errorBuilder: (context, error, stackTrace) {
+                        return Text(
+                          'Unable to load image',
+                          style: GoogleFonts.inter(color: Colors.red),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Close'),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      _openUrlExternal(url, fileName);
+                    },
+                    icon: const Icon(Icons.download),
+                    label: const Text('Download'),
+                  ),
+                ],
+              ),
+            );
           }
-        } else {
-          // On mobile/desktop, try external application first
-          try {
-            await launchUrl(uri, mode: LaunchMode.externalApplication);
-          } catch (e) {
-            // Fallback to in-app browser
-            try {
-              await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
-            } catch (e2) {
-              _showErrorMessage('Could not open document');
-            }
-          }
+          return;
         }
+
+        // For other documents, try to open externally
+        await _openUrlExternal(url, fileName);
       } else {
         print('DEBUG VIEW: ❌ URL is null or empty');
-        _showErrorMessage('Failed to generate document URL. Please try again.');
+        _showErrorMessage('Failed to load document. Please try again.');
       }
     } catch (e) {
       if (mounted) Navigator.of(context).pop();
       print('DEBUG VIEW: ❌ Exception: $e');
-      _showErrorMessage('Error loading document: ${e.toString()}');
+      _showErrorMessage('Error: ${e.toString()}');
     } finally {
       _isOpeningUrl = false;
+    }
+  }
+
+  Future<void> _openUrlExternal(String url, String fileName) async {
+    try {
+      print('DEBUG VIEW: Attempting to open URL: $url');
+      final uri = Uri.parse(url);
+
+      bool launched = false;
+
+      if (kIsWeb) {
+        // On web, open in new tab
+        launched = await launchUrl(
+          uri,
+          mode: LaunchMode.platformDefault,
+          webOnlyWindowName: '_blank',
+        );
+      } else {
+        // On mobile, try different strategies
+        try {
+          // Try system default app
+          launched = await launchUrl(
+            uri,
+            mode: LaunchMode.externalApplication,
+          );
+        } catch (e) {
+          print(
+              'DEBUG VIEW: External app failed: $e, trying in-app browser...');
+          try {
+            // Fallback to in-app browser
+            launched = await launchUrl(
+              uri,
+              mode: LaunchMode.inAppBrowserView,
+            );
+          } catch (e2) {
+            print('DEBUG VIEW: In-app browser failed: $e2');
+            launched = false;
+          }
+        }
+      }
+
+      if (!launched) {
+        print('DEBUG VIEW: ❌ Failed to launch URL');
+        _showErrorMessage(
+            'Could not open document. Please try downloading it instead.');
+      } else {
+        print('DEBUG VIEW: ✓ URL opened successfully');
+      }
+    } catch (e) {
+      print('DEBUG VIEW: ❌ Exception opening URL: $e');
+      _showErrorMessage('Error opening document: ${e.toString()}');
     }
   }
 
@@ -2289,16 +2428,48 @@ class _DocumentsPageState extends State<DocumentsPage>
     final folderName = folder['name'] ?? 'Folder';
     final folderId = folder['id'].toString();
 
+    try {
+      // First check if folder has contents
+      final docCount = await FolderService.getDocumentCount(folderId);
+      final subfolders = await FolderService.getUserFolders(
+        parentFolderId: folderId,
+      );
+      final hasSubfolders = subfolders.isNotEmpty;
+
+      if (docCount > 0 || hasSubfolders) {
+        // Show confirmation dialog for cascade delete
+        _showCascadeDeleteConfirmation(
+          folderName: folderName,
+          folderId: folderId,
+          docCount: docCount,
+          subfolderCount: subfolders.length,
+        );
+      } else {
+        // Empty folder - simple delete
+        _showSimpleDeleteConfirmation(
+          folderName: folderName,
+          folderId: folderId,
+        );
+      }
+    } catch (e) {
+      _showErrorMessage('Error checking folder contents: ${e.toString()}');
+    }
+  }
+
+  Future<void> _showSimpleDeleteConfirmation({
+    required String folderName,
+    required String folderId,
+  }) async {
     await showDialog(
       context: context,
       builder: (context) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            const Icon(Icons.warning, color: Colors.red),
+            const Icon(Icons.delete_outline, color: Colors.red),
             const SizedBox(width: 12),
             Text(
-              'Delete Folder?',
+              'Delete Empty Folder?',
               style: GoogleFonts.inter(fontWeight: FontWeight.w600),
             ),
           ],
@@ -2308,26 +2479,26 @@ class _DocumentsPageState extends State<DocumentsPage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Are you sure you want to delete "$folderName"?',
+              'Are you sure you want to permanently delete "$folderName"?',
               style: GoogleFonts.inter(),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: Colors.red[50],
+                color: Colors.blue[50],
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.red[200]!),
+                border: Border.all(color: Colors.blue[200]!),
               ),
               child: Row(
                 children: [
-                  Icon(Icons.info_outline, color: Colors.red[700], size: 16),
+                  Icon(Icons.info_outline, color: Colors.blue[700], size: 16),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Documents inside will not be deleted',
+                      'This folder is empty and will be deleted.',
                       style: GoogleFonts.inter(
-                          fontSize: 12, color: Colors.red[700]),
+                          fontSize: 12, color: Colors.blue[700]),
                     ),
                   ),
                 ],
@@ -2343,39 +2514,7 @@ class _DocumentsPageState extends State<DocumentsPage>
           ElevatedButton(
             onPressed: () async {
               Navigator.of(context).pop();
-
-              // Show loading
-              showDialog(
-                context: this.context,
-                barrierDismissible: false,
-                builder: (context) => AlertDialog(
-                  content: Row(
-                    children: [
-                      const CircularProgressIndicator(color: Colors.red),
-                      const SizedBox(width: 20),
-                      Text('Deleting folder...', style: GoogleFonts.inter()),
-                    ],
-                  ),
-                ),
-              );
-
-              try {
-                await FolderService.deleteFolder(folderId);
-                Navigator.of(this.context).pop(); // Close loading
-                _showDeleteMessage('Folder deleted successfully!');
-
-                // If currently viewing this folder, go back to root
-                if (selectedFolderId == folderId) {
-                  setState(() {
-                    selectedFolderId = null;
-                  });
-                }
-
-                _loadAllDocuments(); // Refresh list
-              } catch (e) {
-                Navigator.of(this.context).pop(); // Close loading
-                _showErrorMessage('Failed to delete folder: ${e.toString()}');
-              }
+              await _performDeleteFolder(folderId, folderName);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red,
@@ -2386,6 +2525,225 @@ class _DocumentsPageState extends State<DocumentsPage>
         ],
       ),
     );
+  }
+
+  Future<void> _showCascadeDeleteConfirmation({
+    required String folderName,
+    required String folderId,
+    required int docCount,
+    required int subfolderCount,
+  }) async {
+    await showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.delete_forever, color: Colors.deepOrange),
+            const SizedBox(width: 12),
+            Text(
+              'Delete Folder with Contents?',
+              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Permanently delete "$folderName" and:',
+              style: GoogleFonts.inter(fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.deepOrange[50],
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.deepOrange[200]!),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.description,
+                          color: Colors.deepOrange[700], size: 16),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$docCount document(s)',
+                        style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.deepOrange[700]),
+                      ),
+                    ],
+                  ),
+                  if (subfolderCount > 0) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(Icons.folder,
+                            color: Colors.deepOrange[700], size: 16),
+                        const SizedBox(width: 8),
+                        Text(
+                          '$subfolderCount subfolder(s) and their contents',
+                          style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.deepOrange[700]),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.red[50],
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.red[200]!),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.warning, color: Colors.red[700], size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'This action cannot be undone!',
+                      style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.red[700]),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text('Cancel', style: GoogleFonts.inter()),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.of(context).pop();
+              await _performCascadeDeleteFolder(folderId, folderName);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: Text('Delete All', style: GoogleFonts.inter()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _performDeleteFolder(String folderId, String folderName) async {
+    // Show loading
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(color: Colors.red),
+            const SizedBox(width: 20),
+            Text('Deleting folder...', style: GoogleFonts.inter()),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      final success = await FolderService.deleteFolder(folderId);
+
+      if (mounted) Navigator.of(context).pop(); // Close loading
+
+      if (success) {
+        _showDeleteMessage('Folder "$folderName" deleted successfully');
+
+        // If currently viewing this folder, go back to root
+        if (selectedFolderId == folderId) {
+          setState(() {
+            selectedFolderId = null;
+          });
+        }
+
+        // Refresh the document list with delay to ensure deletion propagated
+        await Future.delayed(const Duration(milliseconds: 500));
+        _loadAllDocuments();
+      } else {
+        _showErrorMessage('Failed to delete folder. Please try again.');
+      }
+    } catch (e) {
+      if (mounted) Navigator.of(context).pop(); // Close loading
+      _showErrorMessage('Error deleting folder: ${e.toString()}');
+    }
+  }
+
+  Future<void> _performCascadeDeleteFolder(
+      String folderId, String folderName) async {
+    // Show loading with progress
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(color: Colors.deepOrange),
+            const SizedBox(height: 20),
+            Text(
+              'Permanently deleting...',
+              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'This may take a moment',
+              style: GoogleFonts.inter(fontSize: 12, color: Colors.grey[600]),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      final result = await FolderService.deleteFolderWithContents(folderId);
+
+      if (mounted) Navigator.of(context).pop(); // Close loading
+
+      if (result['success'] == true) {
+        final message = result['message'] ?? 'Deleted successfully';
+        _showDeleteMessage(message);
+
+        // If currently viewing this folder, go back to root
+        if (selectedFolderId == folderId) {
+          setState(() {
+            selectedFolderId = null;
+          });
+        }
+
+        // Refresh the document list with delay to ensure deletion propagated
+        await Future.delayed(const Duration(milliseconds: 500));
+        _loadAllDocuments();
+      } else {
+        final message =
+            result['message'] ?? 'Failed to delete folder. Please try again.';
+        _showErrorMessage(message);
+      }
+    } catch (e) {
+      if (mounted) Navigator.of(context).pop(); // Close loading
+      _showErrorMessage('Error during deletion: ${e.toString()}');
+    }
   }
 
   IconData _getDocumentIcon(String? fileName) {

@@ -21,27 +21,77 @@ class _SupportCenterPageState extends State<SupportCenterPage>
     {
       'question': 'How do I upload business documents?',
       'answer':
-          'Go to Profile > Documents tab and click "Upload Document". You can upload PDF, JPG, JPEG, or PNG files. Select the document type and upload your file.',
+          'Go to Profile > Documents tab and click "Upload Document". You can upload PDF, JPG, JPEG, or PNG files. Select the document type and upload your file. You can also organize documents into folders.',
     },
     {
       'question': 'What types of documents can I upload?',
       'answer':
-          'You can upload GST Certificate, PAN Card, Business License, Address Proof, and other business-related documents.',
+          'You can upload GST Certificate, PAN Card, Business License, Address Proof, and other business-related documents. We support PDF, JPG, JPEG, and PNG formats.',
+    },
+    {
+      'question': 'Can I organize my documents into folders?',
+      'answer':
+          'Yes! In the Documents tab, you can create folders to organize your documents by category, date, or any other system that works for you. This makes it easier to find specific documents.',
     },
     {
       'question': 'How do I update my business information?',
       'answer':
-          'Currently, business information can be updated during the signup process. For changes, please contact our support team.',
+          'You can update your business information in your Profile. Go to Settings > Profile to edit your company name, email, and other details. Some information may require re-verification.',
     },
     {
       'question': 'Is my data secure?',
       'answer':
-          'Yes, we use industry-standard encryption and secure cloud storage to protect your data. All documents are stored securely and are only accessible to authorized personnel.',
+          'Yes, we use industry-standard encryption and secure cloud storage to protect your data. All documents are stored securely and are only accessible to authorized personnel. Your data is encrypted both in transit and at rest.',
     },
     {
       'question': 'How do I reset my password?',
       'answer':
-          'On the login page, click "Forgot password?" and enter your email address. You will receive a password reset link via email.',
+          'On the login page, click "Forgot password?" and enter your email address. You will receive a password reset link via email. Click the link and create a new password.',
+    },
+    {
+      'question': 'How do I create an account?',
+      'answer':
+          'Click "Sign Up" on the login page. Enter your email, password, business name, and other required information. Verify your email address and you\'re ready to start using the app.',
+    },
+    {
+      'question': 'Can I have multiple accounts or switch between accounts?',
+      'answer':
+          'Yes! You can add multiple accounts. In Settings, navigate to Accounts section to switch between different accounts or add new ones. Your documents are kept separate for each account.',
+    },
+    {
+      'question': 'How do I submit feedback or report issues?',
+      'answer':
+          'Go to the Feedback tab to submit feedback, report issues, or suggestions. You can attach related documents to your feedback. Our team reviews all feedback and uses it to improve the app.',
+    },
+    {
+      'question': 'What is the difference between Support Center and Feedback?',
+      'answer':
+          'Support Center handles app-related issues and provides FAQs and contact information. Feedback is for reporting issues with documents, suggesting improvements, or reporting problems with specific features.',
+    },
+    {
+      'question': 'How often should I back up my documents?',
+      'answer':
+          'Your documents are automatically backed up in our secure cloud storage. However, it\'s still a good practice to keep copies of important documents locally as an additional precaution.',
+    },
+    {
+      'question': 'Can I download my documents?',
+      'answer':
+          'Yes! In the Documents tab, you can open any document. From there, you can view, share, or download the document to your device.',
+    },
+    {
+      'question': 'How do I manage notifications?',
+      'answer':
+          'Go to Settings > Notifications to manage what notifications you receive. You can turn on/off notifications for documents, feedback updates, and app announcements.',
+    },
+    {
+      'question': 'What should I do if I forget my email or password?',
+      'answer':
+          'If you forget your password, use "Forgot password?" on the login page. If you forget your email, contact our support team at support@jayco.com.',
+    },
+    {
+      'question': 'Is there a mobile app available?',
+      'answer':
+          'Yes! Jayco is available on both Android and iOS. You can download it from Google Play Store or Apple App Store and sign in with your existing account.',
     },
   ];
 
@@ -67,12 +117,30 @@ class _SupportCenterPageState extends State<SupportCenterPage>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
-          'Contact Support',
+          'App Support',
           style: GoogleFonts.inter(fontWeight: FontWeight.w600),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryOrange.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(8),
+                border:
+                    Border.all(color: AppTheme.primaryOrange.withOpacity(0.3)),
+              ),
+              child: Text(
+                '💡 For app-related issues, account problems, feature questions, and general help',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  height: 1.4,
+                  color: AppTheme.primaryOrange,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             TextField(
               controller: emailController,
               decoration: InputDecoration(
@@ -88,8 +156,9 @@ class _SupportCenterPageState extends State<SupportCenterPage>
               controller: issueController,
               maxLines: 4,
               decoration: InputDecoration(
-                labelText: 'Describe Your Issue',
-                hintText: 'Please provide details about your issue...',
+                labelText: 'App Issue or Question',
+                hintText:
+                    'E.g., "I\'m unable to upload documents", "How do I manage folders?", "The app keeps crashing..."',
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),
@@ -244,49 +313,112 @@ class _SupportCenterPageState extends State<SupportCenterPage>
     final titleColor = isDark ? Colors.white : Colors.grey[800];
     final answerColor = isDark ? Colors.grey[400] : Colors.grey[700];
 
-    return ListView.builder(
+    return ListView(
       padding: const EdgeInsets.all(16),
-      itemCount: _faqs.length,
-      itemBuilder: (context, index) {
-        final faq = _faqs[index];
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: ExpansionTile(
-            title: Text(
-              faq['question']!,
-              style: GoogleFonts.inter(
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-                color: titleColor,
-              ),
-            ),
-            iconColor: isDark ? Colors.grey[400] : Colors.grey[600],
-            collapsedIconColor: isDark ? Colors.grey[400] : Colors.grey[600],
-            backgroundColor: cardColor,
-            collapsedBackgroundColor: cardColor,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: borderColor),
-            ),
-            collapsedShape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: borderColor),
-            ),
+      children: [
+        // Clarification Section
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppTheme.primaryOrange.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.primaryOrange.withOpacity(0.3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  faq['answer']!,
-                  style: GoogleFonts.inter(
-                    color: answerColor,
-                    height: 1.5,
+              Row(
+                children: [
+                  Icon(Icons.info_outline,
+                      color: AppTheme.primaryOrange, size: 24),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Where to Report Issues',
+                      style: GoogleFonts.inter(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        color: AppTheme.primaryOrange,
+                      ),
+                    ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '📱 Support Center (This Page):\nFor app-related questions, account issues, feature guidance, and general help.',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: titleColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '📄 Feedback Tab:\nFor document-related issues, feature requests, bug reports, and improvement suggestions.',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: titleColor,
                 ),
               ),
             ],
           ),
-        );
-      },
+        ),
+        const SizedBox(height: 24),
+
+        // FAQ Title
+        Text(
+          'Frequently Asked Questions',
+          style: GoogleFonts.inter(
+            fontWeight: FontWeight.w600,
+            fontSize: 18,
+            color: titleColor,
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // FAQ Items
+        ..._faqs.map((faq) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: ExpansionTile(
+              title: Text(
+                faq['question']!,
+                style: GoogleFonts.inter(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 16,
+                  color: titleColor,
+                ),
+              ),
+              iconColor: isDark ? Colors.grey[400] : Colors.grey[600],
+              collapsedIconColor: isDark ? Colors.grey[400] : Colors.grey[600],
+              backgroundColor: cardColor,
+              collapsedBackgroundColor: cardColor,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: borderColor),
+              ),
+              collapsedShape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: borderColor),
+              ),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    faq['answer']!,
+                    style: GoogleFonts.inter(
+                      color: answerColor,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ],
     );
   }
 
@@ -316,14 +448,14 @@ class _SupportCenterPageState extends State<SupportCenterPage>
             ),
             child: Column(
               children: [
-                Icon(
-                  Icons.support_agent,
+                const Icon(
+                  Icons.computer_outlined,
                   size: 64,
                   color: AppTheme.primaryOrange,
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Need Personal Assistance?',
+                  'App-Related Support',
                   style: GoogleFonts.inter(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
@@ -332,7 +464,7 @@ class _SupportCenterPageState extends State<SupportCenterPage>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Our support team is here to help you with any specific questions or issues you might have.',
+                  'For help with app functionality, account issues, feature questions, bugs, or technical problems.',
                   textAlign: TextAlign.center,
                   style: GoogleFonts.inter(
                     color: subtitleColor,
@@ -353,7 +485,7 @@ class _SupportCenterPageState extends State<SupportCenterPage>
                       ),
                     ),
                     child: Text(
-                      'Submit Support Ticket',
+                      'Submit Ticket',
                       style: GoogleFonts.inter(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -374,20 +506,43 @@ class _SupportCenterPageState extends State<SupportCenterPage>
               border: Border.all(
                   color: isDark ? Colors.blue[700]! : Colors.blue[200]!),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.info_outline,
-                  color: isDark ? Colors.blue[300] : Colors.blue[600],
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Response time is typically within 24 hours during business days.',
-                    style: GoogleFonts.inter(
-                      color: isDark ? Colors.blue[200] : Colors.blue[800],
-                      fontSize: 14,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      color: isDark ? Colors.blue[300] : Colors.blue[600],
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'App-Related Support Only',
+                        style: GoogleFonts.inter(
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.blue[200] : Colors.blue[800],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'This form is for app functionality, account help, and feature questions. For document-related issues or feature requests, please use the Feedback Tab instead.',
+                  style: GoogleFonts.inter(
+                    color: isDark ? Colors.blue[200] : Colors.blue[800],
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Response time: typically within 24 hours during business days.',
+                  style: GoogleFonts.inter(
+                    color: isDark ? Colors.blue[200] : Colors.blue[800],
+                    fontSize: 13,
+                    fontStyle: FontStyle.italic,
                   ),
                 ),
               ],

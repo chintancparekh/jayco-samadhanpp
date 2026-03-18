@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'config/supabase_config.dart';
 import 'widgets/auth_wrapper.dart';
@@ -14,6 +15,7 @@ import 'services/theme_service.dart';
 import 'services/notification_service.dart';
 import 'services/translation_service.dart';
 import 'services/local_storage_service.dart';
+import 'services/permission_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -78,7 +80,42 @@ Future<void> main() async {
     debugPrint('Translation initialization warning: $e');
   }
 
+  // Clear "only for now" permission preferences on app startup
+  // This ensures users are asked again on new sessions
+  try {
+    await _clearTemporaryPermissions();
+  } catch (e) {
+    debugPrint('Permission reset warning: $e');
+  }
+
   runApp(const MyApp());
+}
+
+/// Clear temporary "only for now" permission state on app startup
+/// This ensures users are asked again on new application sessions
+Future<void> _clearTemporaryPermissions() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+
+    // List of permission keys to check
+    const List<String> permissionKeys = [
+      PermissionService.storagePermKey,
+      PermissionService.cameraPermKey,
+    ];
+
+    // Clear "denied" preferences (false = user chose "Only for Now" or denied)
+    // Don't clear "Always Allow" (true = user chose "Always Allow")
+    for (var key in permissionKeys) {
+      final value = prefs.getBool(key);
+      // If permission was explicitly denied/deferred, reset it on new app launch
+      if (value == false) {
+        await prefs.remove(key);
+        debugPrint('DEBUG PERM: Reset temporary permission state: $key');
+      }
+    }
+  } catch (e) {
+    debugPrint('Error clearing temporary permissions: $e');
+  }
 }
 
 class MyApp extends StatefulWidget {

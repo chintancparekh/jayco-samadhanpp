@@ -283,6 +283,30 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 ],
               ),
             ),
+            const SizedBox(width: 8),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert,
+                  size: 16,
+                  color: isDark ? Colors.grey[500] : Colors.grey[400]),
+              itemBuilder: (BuildContext context) => [
+                PopupMenuItem<String>(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline,
+                          size: 18, color: Colors.red[600]),
+                      const SizedBox(width: 8),
+                      Text('Delete', style: GoogleFonts.inter(fontSize: 13)),
+                    ],
+                  ),
+                ),
+              ],
+              onSelected: (value) {
+                if (value == 'delete') {
+                  _notificationService.deleteNotification(notification.id);
+                }
+              },
+            ),
           ],
         ),
       ),

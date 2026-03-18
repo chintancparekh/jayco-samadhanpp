@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'local_storage_service.dart';
 import 'activity_service.dart';
 import 'auth_service.dart';
+import 'notification_service.dart';
 
 class FeedbackService {
   static final _supabase = Supabase.instance.client;
@@ -65,9 +66,17 @@ class FeedbackService {
 
       for (var draft in drafts) {
         try {
+          // Convert old sentiment values to new database-compatible values
+          String sentiment = draft['sentiment'] ?? 'general';
+          if (sentiment == 'service_issue' || sentiment == 'product_delay') {
+            sentiment = 'complaint'; // Map old issue types to complaint
+          } else if (sentiment == 'random_issue') {
+            sentiment = 'general'; // Map random issue to general
+          }
+
           final result = await submitFeedback(
             commentText: draft['comment_text'],
-            sentiment: draft['sentiment'],
+            sentiment: sentiment,
             attachmentPaths:
                 (draft['attachment_paths'] as String).split('|').toList(),
           );
@@ -149,6 +158,10 @@ class FeedbackService {
         imageCount: attachmentPaths.length,
       );
 
+      // Send notification
+      final notificationService = NotificationService();
+      await notificationService.notifyFeedbackSubmitted(sentiment);
+
       return result;
     } catch (e) {
       print('❌ ERROR submitting feedback: $e');
@@ -229,14 +242,25 @@ class FeedbackService {
       const folder = 'feedback';
       final storagePath = '$folder/$userId/${timestamp}_$fileName';
 
-      print('Uploading feedback image to: $storagePath');
+      print('DEBUG UPLOAD: Uploading feedback image to: $storagePath');
 
       await _supabase.storage
           .from('documents')
           .uploadBinary(storagePath, fileBytes);
 
-      print('Feedback image uploaded successfully');
-      return storagePath;
+      print('DEBUG UPLOAD: Image uploaded successfully');
+
+      // Return full PUBLIC URL instead of just the storage path
+      try {
+        final publicUrl =
+            _supabase.storage.from('documents').getPublicUrl(storagePath);
+        print('DEBUG UPLOAD: Generated public URL: $publicUrl');
+        return publicUrl;
+      } catch (e) {
+        print('DEBUG UPLOAD: Error generating public URL: $e');
+        // URL generation failed, return null and let fallback handle it
+        return null;
+      }
     } catch (e) {
       print('Error uploading feedback image: $e');
       return null;
@@ -260,22 +284,123 @@ class FeedbackService {
     try {
       final userId = AuthService.getCurrentUserId();
       if (userId == null) {
-        print('Error: No authenticated user');
+        print('ERROR FEEDBACK: No authenticated user');
         return false;
       }
 
-      print('DEBUG FEEDBACK: Deleting feedback: $feedbackId');
+      print('DEBUG FEEDBACK: Deleting feedback: $feedbackId for user: $userId');
 
+      // First verify the feedback exists and belongs to the user
+      final feedbackData = await _supabase
+          .from('user_feedback')
+          .select()
+          .eq('id', feedbackId)
+          .maybeSingle();
+
+      if (feedbackData == null) {
+        print('ERROR FEEDBACK: Feedback not found');
+        return false;
+      }
+
+      // Verify it belongs to the current user
+      if (feedbackData['user_id'] != userId) {
+        print('ERROR FEEDBACK: Feedback does not belong to current user');
+        return false;
+      }
+
+      // Delete by ID with user_id filter (RLS policy requirement)
+      print('DEBUG FEEDBACK: Executing delete...');
       await _supabase
           .from('user_feedback')
           .delete()
           .eq('id', feedbackId)
           .eq('user_id', userId);
 
-      print('DEBUG FEEDBACK: ✓ Feedback deleted successfully');
-      return true;
+      print('DEBUG FEEDBACK: Delete query executed');
+
+      // Verify deletion with longer delay
+      await Future.delayed(const Duration(milliseconds: 500));
+
+      // Check if deleted
+      final verifyDelete = await _supabase
+          .from('user_feedback')
+          .select()
+          .eq('id', feedbackId)
+          .maybeSingle();
+
+      if (verifyDelete == null) {
+        print('DEBUG FEEDBACK: ✓ Feedback deleted successfully and verified');
+        final notificationService = NotificationService();
+        await notificationService.notifyFeedbackDeleted();
+        return true;
+      } else {
+        print('ERROR FEEDBACK: Feedback still exists after delete');
+        return false;
+      }
     } catch (e) {
-      print('Error deleting feedback: $e');
+      print('ERROR FEEDBACK: Exception during deletion: $e');
+      print('ERROR FEEDBACK TYPE: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Update feedback status (pending, resolved, closed)
+  static Future<bool> updateFeedbackStatus(
+      String feedbackId, String newStatus) async {
+    try {
+      final userId = AuthService.getCurrentUserId();
+      if (userId == null) {
+        print('Error: No authenticated user');
+        return false;
+      }
+
+      print(
+          'DEBUG FEEDBACK: Updating feedback $feedbackId to status: $newStatus');
+
+      // Verify feedback exists and belongs to user
+      final feedbackData = await _supabase
+          .from('user_feedback')
+          .select()
+          .eq('id', feedbackId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+      if (feedbackData == null) {
+        print('DEBUG FEEDBACK: Feedback not found');
+        return false;
+      }
+
+      // Update the status
+      await _supabase
+          .from('user_feedback')
+          .update({
+            'status': newStatus,
+            'updated_at': DateTime.now().toIso8601String()
+          })
+          .eq('id', feedbackId)
+          .eq('user_id', userId);
+
+      // Verify the update
+      final verifyUpdate = await _supabase
+          .from('user_feedback')
+          .select()
+          .eq('id', feedbackId)
+          .maybeSingle();
+
+      if (verifyUpdate != null && verifyUpdate['status'] == newStatus) {
+        print('DEBUG FEEDBACK: ✓ Status updated successfully and verified');
+
+        // Send notification
+        final notificationService = NotificationService();
+        await notificationService.notifyFeedbackStatusChanged(newStatus);
+
+        return true;
+      } else {
+        print('DEBUG FEEDBACK: ❌ Status update failed or not verified');
+        return false;
+      }
+    } catch (e) {
+      print('Error updating feedback status: $e');
       return false;
     }
   }

@@ -498,22 +498,33 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Widget _buildEmailField() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return TextFormField(
       controller: _emailController,
       keyboardType: TextInputType.emailAddress,
-      style: GoogleFonts.inter(fontSize: 16),
+      style: GoogleFonts.inter(
+        fontSize: 16,
+        color: isDark ? Colors.white : Colors.black87,
+      ),
       decoration: InputDecoration(
+        labelText: 'Email address',
         hintText: 'Enter your email',
-        hintStyle: GoogleFonts.inter(color: Colors.grey[400]),
+        hintStyle: GoogleFonts.inter(
+          color: isDark ? Colors.white60 : Colors.grey[600],
+        ),
         filled: true,
-        fillColor: Colors.grey[50],
+        fillColor: isDark ? const Color(0xFF2C2C2C) : Colors.grey[50],
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: Colors.grey[300]!),
+          borderSide: BorderSide(
+            color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+          ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: Colors.grey[300]!),
+          borderSide: BorderSide(
+            color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
@@ -539,22 +550,33 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Widget _buildPasswordField() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return TextFormField(
       controller: _passwordController,
       obscureText: _obscurePassword,
-      style: GoogleFonts.inter(fontSize: 16),
+      style: GoogleFonts.inter(
+        fontSize: 16,
+        color: isDark ? Colors.white : Colors.black87,
+      ),
       decoration: InputDecoration(
+        labelText: 'Password',
         hintText: 'Enter your password',
-        hintStyle: GoogleFonts.inter(color: Colors.grey[400]),
+        hintStyle: GoogleFonts.inter(
+          color: isDark ? Colors.white60 : Colors.grey[600],
+        ),
         filled: true,
-        fillColor: Colors.grey[50],
+        fillColor: isDark ? const Color(0xFF2C2C2C) : Colors.grey[50],
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: Colors.grey[300]!),
+          borderSide: BorderSide(
+            color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+          ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: Colors.grey[300]!),
+          borderSide: BorderSide(
+            color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),

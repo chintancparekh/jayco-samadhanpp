@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth_service.dart';
+import 'notification_service.dart';
 
 class DocumentService {
   static final SupabaseClient _supabase = Supabase.instance.client;
@@ -21,7 +22,13 @@ class DocumentService {
     try {
       final userId = AuthService.getCurrentUserId();
       if (userId == null) {
-        print('Error: No authenticated user');
+        print('ERROR: No authenticated user');
+        return false;
+      }
+
+      // Validate inputs
+      if (fileName.isEmpty || documentType.isEmpty) {
+        print('ERROR: Invalid fileName or documentType');
         return false;
       }
 
@@ -30,13 +37,15 @@ class DocumentService {
       final uniqueFileName = '${timestamp}_$fileName';
       final storagePath = '$userId/$uniqueFileName';
 
-      print('Uploading file to Supabase Storage: $storagePath');
+      print('DEBUG UPLOAD: Starting upload for file: $fileName');
+      print('DEBUG UPLOAD: Storage path: $storagePath');
 
       try {
-        int fileSize;
+        int fileSize = 0;
 
         if (fileBytes != null) {
           // Upload using bytes (works on web and mobile)
+          print('DEBUG UPLOAD: Uploading ${fileBytes.length} bytes');
           await _supabase.storage.from('documents').uploadBinary(
                 storagePath,
                 fileBytes,
@@ -44,46 +53,74 @@ class DocumentService {
           fileSize = fileBytes.length;
         } else if (file != null) {
           // Mobile upload using File
+          fileSize = await file.length();
+          print('DEBUG UPLOAD: Uploading file of size: $fileSize bytes');
           await _supabase.storage.from('documents').upload(
                 storagePath,
                 file,
               );
-          fileSize = await file.length();
         } else {
-          print('Error: No file or bytes provided');
+          print('ERROR: No file or bytes provided');
           return false;
         }
 
-        print('Upload successful. File size: $fileSize bytes');
+        print(
+            'DEBUG UPLOAD: ✓ Upload to storage successful. File size: $fileSize bytes');
 
         // Save document metadata to local storage (backward compatibility)
-        await _saveDocumentMetadata(
-          userId: userId,
-          fileName: fileName,
-          documentType: documentType,
-          storagePath: storagePath,
-          fileSize: fileSize,
-        );
+        try {
+          await _saveDocumentMetadata(
+            userId: userId,
+            fileName: fileName,
+            documentType: documentType,
+            storagePath: storagePath,
+            fileSize: fileSize,
+          );
+          print('DEBUG UPLOAD: ✓ Local metadata saved');
+        } catch (e) {
+          print('WARNING: Error saving local metadata: $e');
+          // Continue even if local save fails
+        }
 
         // Save document to Supabase database with enhanced tracking
-        await _saveToDatabaseWithTracking(
-          userId: userId,
-          fileName: fileName,
-          documentType: documentType,
-          storagePath: storagePath,
-          fileSize: fileSize,
-          folderId: folderId,
-          sourceType: sourceType,
-        );
+        try {
+          await _saveToDatabaseWithTracking(
+            userId: userId,
+            fileName: fileName,
+            documentType: documentType,
+            storagePath: storagePath,
+            fileSize: fileSize,
+            folderId: folderId,
+            sourceType: sourceType,
+          );
+          print('DEBUG UPLOAD: ✓ Database record created successfully');
+        } catch (dbError) {
+          print('ERROR: Failed to save to database: $dbError');
+          // If database save fails, try to delete the uploaded file
+          try {
+            await _supabase.storage.from('documents').remove([storagePath]);
+            print('DEBUG UPLOAD: Cleaned up orphaned storage file');
+          } catch (cleanupError) {
+            print('ERROR: Failed to cleanup storage: $cleanupError');
+          }
+          return false;
+        }
 
-        print('Document metadata saved successfully');
+        print('DEBUG UPLOAD: ✓ Document upload completed successfully');
+
+        // Send notification
+        final notificationService = NotificationService();
+        await notificationService.notifyDocumentUploaded(fileName);
+
         return true;
       } catch (storageError) {
-        print('Storage upload error: $storageError');
-        rethrow;
+        print('ERROR: Storage upload failed: $storageError');
+        print('ERROR TYPE: ${storageError.runtimeType}');
+        return false;
       }
     } catch (e) {
-      print('Error uploading document: $e');
+      print('ERROR: Unexpected error during upload: $e');
+      print('ERROR TYPE: ${e.runtimeType}');
       return false;
     }
   }
@@ -178,7 +215,9 @@ class DocumentService {
     String sourceType = 'upload',
   }) async {
     try {
-      await _supabase.from('business_documents').insert({
+      print('DEBUG UPLOAD: Saving document to database...');
+
+      final result = await _supabase.from('business_documents').insert({
         'user_id': userId,
         'file_name': fileName,
         'document_type': documentType,
@@ -189,9 +228,11 @@ class DocumentService {
         'uploaded_at': DateTime.now().toIso8601String(),
       });
 
-      print('Document tracked in database successfully');
+      print('DEBUG UPLOAD: ✓ Document inserted: ${result}');
+      print('DEBUG UPLOAD: Document tracked in database successfully');
     } catch (e) {
-      print('Error saving to database: $e');
+      print('ERROR: Error saving to database: $e');
+      print('ERROR TYPE: ${e.runtimeType}');
       rethrow; // Propagate error to prevent data inconsistency
     }
   }
@@ -263,12 +304,12 @@ class DocumentService {
           try {
             final folder = await _supabase
                 .from('document_folders')
-                .select('folder_name')
+                .select('name')
                 .eq('id', folderId)
                 .maybeSingle();
 
             if (folder != null) {
-              folderName = folder['folder_name'] ?? 'Root';
+              folderName = folder['name'] ?? 'Root';
             }
           } catch (e) {
             print('Error fetching folder name: $e');
@@ -292,11 +333,38 @@ class DocumentService {
     String? targetFolderId,
   ) async {
     try {
+      // Get document name for notification
+      final doc = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('id', documentId)
+          .maybeSingle();
+
+      final documentName = doc?['file_name'] ?? 'Document';
+
+      // Get folder name for notification
+      String folderName = 'folder';
+      if (targetFolderId != null) {
+        final folder = await _supabase
+            .from('document_folders')
+            .select('name')
+            .eq('id', targetFolderId)
+            .maybeSingle();
+        folderName = folder?['name'] ?? targetFolderId;
+      } else {
+        folderName = 'root folder';
+      }
+
       await _supabase.from('business_documents').update({
         'folder_id': targetFolderId,
       }).eq('id', documentId);
 
       print('Document moved to folder successfully');
+
+      // Send notification
+      final notificationService = NotificationService();
+      await notificationService.notifyDocumentMoved(documentName, folderName);
+
       return true;
     } catch (e) {
       print('Error moving document: $e');
@@ -371,47 +439,95 @@ class DocumentService {
   static Future<bool> deleteDocument(String documentId) async {
     try {
       final userId = AuthService.getCurrentUserId();
-      if (userId == null) return false;
+      if (userId == null) {
+        print('ERROR DOC: No authenticated user');
+        return false;
+      }
 
-      // Get document info
+      print('DEBUG DOC: Deleting document ID: $documentId for user: $userId');
+
+      // Get document info (verify ownership)
       final doc = await _supabase
+          .from('business_documents')
+          .select()
+          .eq('id', documentId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+      if (doc == null) {
+        print('ERROR DOC: Document not found or does not belong to user');
+        return false;
+      }
+
+      final storagePath = doc['storage_path'] ?? '';
+      print('DEBUG DOC: Storage path to delete: $storagePath');
+
+      // Delete from Supabase Storage FIRST
+      if (storagePath.isNotEmpty) {
+        try {
+          await _supabase.storage.from('documents').remove([storagePath]);
+          print('DEBUG DOC: ✓ Deleted from storage successfully');
+        } catch (e) {
+          print('WARNING DOC: Could not delete from storage: $e');
+          // Continue with database deletion even if storage fails
+        }
+      }
+
+      // Delete from database (RLS policy enforces user ownership)
+      print('DEBUG DOC: Executing database delete...');
+      await _supabase
+          .from('business_documents')
+          .delete()
+          .eq('id', documentId)
+          .eq('user_id', userId);
+
+      print('DEBUG DOC: ✓ Database delete executed');
+
+      // Verify deletion
+      await Future.delayed(const Duration(milliseconds: 300));
+      final verify = await _supabase
           .from('business_documents')
           .select()
           .eq('id', documentId)
           .maybeSingle();
 
-      if (doc == null) {
-        print('Document not found');
+      if (verify != null) {
+        print('ERROR DOC: Document still exists after delete attempt');
         return false;
       }
 
-      final storagePath = doc['storage_path'] ?? '';
-
-      // Delete from Supabase Storage
-      if (storagePath.isNotEmpty) {
-        try {
-          await _supabase.storage.from('documents').remove([storagePath]);
-        } catch (e) {
-          print('Warning: Could not delete from storage: $e');
-        }
-      }
-
-      // Delete from database
-      await _supabase.from('business_documents').delete().eq('id', documentId);
+      print('DEBUG DOC: ✓ Deletion verified - document no longer exists');
 
       // Delete from local storage
-      final prefs = await SharedPreferences.getInstance();
-      final docsList = prefs.getStringList('${userId}_documents') ?? [];
-      docsList.removeWhere((d) => d.contains(storagePath));
-      await prefs.setStringList('${userId}_documents', docsList);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final docsList = prefs.getStringList('${userId}_documents') ?? [];
+        docsList.removeWhere((d) => d.contains(storagePath));
+        await prefs.setStringList('${userId}_documents', docsList);
+        print('DEBUG DOC: ✓ Local storage updated');
+      } catch (e) {
+        print('WARNING DOC: Error updating local storage: $e');
+      }
 
-      // If this was a PDF from conversion, delete conversion record
-      await _supabase
-          .from('pdf_conversions')
-          .delete()
-          .eq('pdf_document_id', documentId);
+      // If this was a PDF from conversion, delete conversion record with RLS
+      try {
+        await _supabase
+            .from('pdf_conversions')
+            .delete()
+            .eq('pdf_document_id', documentId)
+            .eq('user_id', userId);
+        print('DEBUG DOC: ✓ Conversion record deleted if existed');
+      } catch (e) {
+        print('DEBUG DOC: No conversion record to delete: $e');
+      }
 
-      print('Document deleted successfully');
+      print('DEBUG DOC: ✓ Document deleted successfully and verified');
+
+      // Send notification
+      final documentName = doc['file_name'] ?? 'Document';
+      final notificationService = NotificationService();
+      await notificationService.notifyDocumentDeleted(documentName);
+
       return true;
     } catch (e) {
       print('Error deleting document: $e');
