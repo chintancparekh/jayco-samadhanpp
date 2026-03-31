@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert' show jsonDecode;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'local_storage_service.dart';
@@ -11,6 +12,151 @@ class FeedbackService {
   static final _localStorage = LocalStorageService();
 
   // =========================================================================
+  // KEYWORD EXTRACTION
+  // =========================================================================
+
+  /// Common words to exclude from keyword extraction
+  static const Set<String> _commonWords = {
+    'the',
+    'a',
+    'an',
+    'and',
+    'or',
+    'but',
+    'in',
+    'on',
+    'at',
+    'to',
+    'for',
+    'of',
+    'with',
+    'by',
+    'from',
+    'up',
+    'about',
+    'into',
+    'through',
+    'during',
+    'is',
+    'are',
+    'was',
+    'were',
+    'be',
+    'have',
+    'has',
+    'had',
+    'do',
+    'does',
+    'did',
+    'will',
+    'would',
+    'should',
+    'could',
+    'may',
+    'might',
+    'can',
+    'this',
+    'that',
+    'these',
+    'those',
+    'i',
+    'you',
+    'he',
+    'she',
+    'it',
+    'we',
+    'they',
+    'what',
+    'which',
+    'who',
+    'when',
+    'where',
+    'why',
+    'how',
+    'all',
+    'each',
+    'every',
+    'both',
+    'few',
+    'more',
+    'most',
+    'other',
+    'some',
+    'such',
+    'no',
+    'nor',
+    'not',
+    'only',
+    'same',
+    'so',
+    'than',
+    'too',
+    'very',
+    'just',
+    'as',
+    'if',
+    'then',
+    'because',
+    'now',
+    'here',
+    'there',
+    'am',
+    'being'
+  };
+
+  /// Extract keywords from text (words longer than 3 chars, excluding common words)
+  static List<String> _extractKeywordsFromText(String text) {
+    if (text.isEmpty) return [];
+
+    return text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\w\s]'), '') // Remove special characters
+        .split(RegExp(r'\s+')) // Split by whitespace
+        .where((word) => word.length > 3 && !_commonWords.contains(word))
+        .toSet() // Remove duplicates
+        .toList();
+  }
+
+  /// Extract keywords from file names
+  static List<String> _extractKeywordsFromFileName(String fileName) {
+    if (fileName.isEmpty) return [];
+
+    // Remove extension and extract keywords
+    final nameWithoutExt = fileName.replaceAll(RegExp(r'\.[^.]+$'), '');
+    return _extractKeywordsFromText(nameWithoutExt);
+  }
+
+  /// Extract all keywords from feedback submission
+  static List<String> extractAllKeywords({
+    required String commentText,
+    required List<String> attachmentPaths,
+    required List<Map<String, dynamic>>? linkedDocuments,
+  }) {
+    final allKeywords = <String>{};
+
+    // Extract from comment
+    allKeywords.addAll(_extractKeywordsFromText(commentText));
+
+    // Extract from image file names
+    for (final path in attachmentPaths) {
+      final fileName = path.split('/').last;
+      allKeywords.addAll(_extractKeywordsFromFileName(fileName));
+    }
+
+    // Extract from linked document names
+    if (linkedDocuments != null) {
+      for (final doc in linkedDocuments) {
+        final docName = doc['file_name'] as String?;
+        if (docName != null) {
+          allKeywords.addAll(_extractKeywordsFromFileName(docName));
+        }
+      }
+    }
+
+    return allKeywords.toList()..sort();
+  }
+
+  // =========================================================================
   // OFFLINE DRAFT SUPPORT
   // =========================================================================
 
@@ -19,6 +165,7 @@ class FeedbackService {
     required String commentText,
     required String sentiment,
     required List<String> attachmentPaths,
+    List<Map<String, dynamic>>? linkedDocuments,
   }) async {
     try {
       if (commentText.isEmpty) {
@@ -33,6 +180,7 @@ class FeedbackService {
         commentText: commentText,
         sentiment: sentiment,
         attachmentPaths: attachmentPaths,
+        linkedDocuments: linkedDocuments,
       );
 
       print('DEBUG FEEDBACK: Draft saved locally: $draftId');
@@ -74,16 +222,33 @@ class FeedbackService {
             sentiment = 'general'; // Map random issue to general
           }
 
+          // Restore linked documents if they were saved
+          List<Map<String, dynamic>>? linkedDocuments;
+          final linkedDocsJson = draft['linked_documents'];
+          if (linkedDocsJson != null && (linkedDocsJson as String).isNotEmpty) {
+            try {
+              linkedDocuments = List<Map<String, dynamic>>.from(
+                jsonDecode(linkedDocsJson) as List,
+              );
+            } catch (e) {
+              print('Error decoding linked documents: $e');
+            }
+          }
+
           final result = await submitFeedback(
             commentText: draft['comment_text'],
             sentiment: sentiment,
             attachmentPaths:
                 (draft['attachment_paths'] as String).split('|').toList(),
+            linkedDocuments: linkedDocuments,
           );
 
           if (result != null) {
             await _localStorage.markFeedbackAsSynced(draft['id']);
             print('DEBUG FEEDBACK: Draft synced: ${draft['id']}');
+          } else {
+            print(
+                'ERROR FEEDBACK: Sync returned null for draft: ${draft['id']}');
           }
         } catch (e) {
           print('Error syncing individual draft: $e');
@@ -134,6 +299,15 @@ class FeedbackService {
       // Extract document IDs from linked documents
       final linkedDocIds =
           linkedDocuments?.map((d) => d['id'].toString()).toList() ?? [];
+
+      // Extract keywords automatically from comment, attachments, and document names
+      // (stored locally for filtering, not in database)
+      final keywords = extractAllKeywords(
+        commentText: commentText,
+        attachmentPaths: attachmentPaths,
+        linkedDocuments: linkedDocuments,
+      );
+      print('DEBUG FEEDBACK: Extracted keywords: $keywords');
 
       final result = await _supabase
           .from('user_feedback')
@@ -189,7 +363,7 @@ class FeedbackService {
 
       print('DEBUG FEEDBACK: Retrieved ${result.length} feedback records');
 
-      // Enrich feedback records with linked document details
+      // Enrich feedback records with linked document details and keywords
       final enrichedResult = <Map<String, dynamic>>[];
       for (var feedback in result) {
         final linkedDocIds =
@@ -215,6 +389,17 @@ class FeedbackService {
 
         // Add linked documents to feedback record
         feedback['linked_documents'] = linkedDocs;
+
+        // Extract keywords dynamically for searching
+        final attachmentPaths =
+            List<String>.from(feedback['attachment_paths'] ?? []);
+        final keywords = extractAllKeywords(
+          commentText: feedback['comment_text'] ?? '',
+          attachmentPaths: attachmentPaths,
+          linkedDocuments: linkedDocs.isEmpty ? null : linkedDocs,
+        );
+        feedback['keywords'] = keywords;
+
         enrichedResult.add(feedback);
       }
 
@@ -453,13 +638,13 @@ class FeedbackService {
   static String getIssueCategoryLabel(String sentiment) {
     switch (sentiment.toLowerCase()) {
       case 'complaint':
-        return 'Bug Report';
+        return 'Report Issue';
       case 'query':
-        return 'Support Request';
+        return 'Question/Query';
       case 'suggestion':
-        return 'Enhancement';
+        return 'Suggestion';
       case 'general':
-        return 'General Issue';
+        return 'General Feedback';
       default:
         return 'Issue';
     }

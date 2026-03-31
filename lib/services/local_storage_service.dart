@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:sqflite/sqflite.dart';
@@ -8,7 +9,7 @@ class LocalStorageService {
   static final LocalStorageService _instance = LocalStorageService._internal();
   static Database? _database;
   static bool _initialized = false;
-  static bool _isWebPlatform = kIsWeb;
+  static final bool _isWebPlatform = kIsWeb;
 
   factory LocalStorageService() {
     return _instance;
@@ -54,6 +55,7 @@ class LocalStorageService {
         comment_text TEXT NOT NULL,
         sentiment TEXT NOT NULL,
         attachment_paths TEXT,
+        linked_documents TEXT,
         status TEXT DEFAULT 'pending_sync',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -84,9 +86,17 @@ class LocalStorageService {
     required String commentText,
     required String sentiment,
     required List<String> attachmentPaths,
+    List<Map<String, dynamic>>? linkedDocuments,
   }) async {
     try {
       final db = await database;
+
+      // Convert linked documents to JSON string for storage
+      String? linkedDocsJson;
+      if (linkedDocuments != null && linkedDocuments.isNotEmpty) {
+        linkedDocsJson = jsonEncode(linkedDocuments);
+      }
+
       await db.insert(
         'feedback_drafts',
         {
@@ -94,6 +104,7 @@ class LocalStorageService {
           'comment_text': commentText,
           'sentiment': sentiment,
           'attachment_paths': attachmentPaths.join('|'),
+          'linked_documents': linkedDocsJson,
           'status': 'pending_sync',
           'created_at': DateTime.now().toIso8601String(),
           'updated_at': DateTime.now().toIso8601String(),

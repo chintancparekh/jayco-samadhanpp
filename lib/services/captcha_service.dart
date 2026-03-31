@@ -95,7 +95,7 @@ class CaptchaService {
   // Generate text-based CAPTCHA
   static Map<String, dynamic> generateCaptcha() {
     final random = Random();
-    final characters =
+    const characters =
         'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excluded confusing chars
     final length = 5 + random.nextInt(2); // 5-6 characters
 

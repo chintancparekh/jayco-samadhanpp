@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../services/permission_service.dart';
 import '../pages/login_page.dart';
 import '../pages/home_page.dart';
 import '../pages/onboarding_screen.dart';
@@ -17,12 +16,16 @@ class AuthWrapper extends StatefulWidget {
 class _AuthWrapperState extends State<AuthWrapper> {
   bool _isFirstTime = true;
   bool _isCheckingFirstTime = true;
-  bool _hasRequestedPermissions = false;
 
   @override
   void initState() {
     super.initState();
     _checkFirstTime();
+  }
+
+  @override
+  void dispose() {
+    super.dispose();
   }
 
   Future<void> _checkFirstTime() async {
@@ -41,17 +44,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
         _isFirstTime = true;
         _isCheckingFirstTime = false;
       });
-    }
-  }
-
-  Future<void> _requestPermissionsIfNeeded() async {
-    if (!_hasRequestedPermissions) {
-      _hasRequestedPermissions = true;
-      // Wait a bit for the UI to settle before showing permission dialogs
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (mounted) {
-        await PermissionService.requestPermissionsOnStartup(context);
-      }
     }
   }
 
@@ -163,8 +155,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
         // Check if user is authenticated in Firebase
         if (snapshot.hasData && snapshot.data != null) {
-          // Request permissions for authenticated users
-          _requestPermissionsIfNeeded();
           return const HomePage();
         } else {
           // Firebase user not found, check if Supabase session exists (for Supabase-only accounts)
@@ -172,8 +162,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
           if (supabaseUser != null) {
             print(
                 'AuthWrapper: Firebase user not found, but Supabase user exists: ${supabaseUser.email}');
-            // Request permissions for authenticated users
-            _requestPermissionsIfNeeded();
             return const HomePage();
           }
           // No authentication in either Firebase or Supabase

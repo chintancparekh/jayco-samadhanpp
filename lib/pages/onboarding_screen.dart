@@ -127,7 +127,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 );
                               },
                               style: OutlinedButton.styleFrom(
-                                side: BorderSide(color: AppTheme.primaryOrange),
+                                side: const BorderSide(
+                                    color: AppTheme.primaryOrange),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
                                 ),
@@ -199,7 +200,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           // Animation or fallback icon
-          Container(
+          SizedBox(
             height: isLargeScreen ? 220 : 180,
             width: isLargeScreen ? 220 : 180,
             child: _buildAnimationWidget(data),

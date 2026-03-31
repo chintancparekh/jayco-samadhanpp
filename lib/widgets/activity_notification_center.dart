@@ -4,7 +4,7 @@ import '../services/activity_service.dart';
 import '../theme/app_theme.dart';
 
 class ActivityNotificationCenter extends StatefulWidget {
-  const ActivityNotificationCenter({Key? key}) : super(key: key);
+  const ActivityNotificationCenter({super.key});
 
   @override
   State<ActivityNotificationCenter> createState() =>

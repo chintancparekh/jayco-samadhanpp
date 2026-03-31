@@ -42,7 +42,7 @@ class TermsOfServicePage extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.description,
+                  const Icon(Icons.description,
                       color: AppTheme.primaryOrange, size: 40),
                   const SizedBox(width: 16),
                   Expanded(

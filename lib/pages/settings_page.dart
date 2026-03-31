@@ -302,6 +302,60 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _showResetPermissionsDialog() async {
+    await showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.restart_alt, color: Color(0xFFFF6B35)),
+            SizedBox(width: 12),
+            Text('Reset Permissions'),
+          ],
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'To reset app permissions, you need to disable them in your device settings.',
+              style: TextStyle(fontSize: 14, height: 1.5),
+            ),
+            SizedBox(height: 16),
+            Text(
+              'Steps:',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+            SizedBox(height: 8),
+            Text(
+              '1. Tap "Open Settings"\n2. Go to App permissions\n3. Disable: Storage, Camera, SMS\n4. The app will request them again next time',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              PermissionService.openSettings();
+            },
+            icon: const Icon(Icons.settings),
+            label: const Text('Open Settings'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFFF6B35),
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showSuccessMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -420,17 +474,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ]),
             const SizedBox(height: 24),
 
-            // Permissions Section
-            _buildSectionHeader('Permissions', textColor: subtitleColor),
-            const SizedBox(height: 12),
-            _buildPermissionsCard(
-              cardColor: cardColor,
-              textColor: textColor,
-              subtitleColor: subtitleColor,
-              isDark: isDark,
-            ),
-            const SizedBox(height: 24),
-
             // Support Section
             _buildSectionHeader('Support', textColor: subtitleColor),
             const SizedBox(height: 12),
@@ -484,6 +527,26 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ]),
             const SizedBox(height: 24),
+
+            // Reset Permissions Button
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _showResetPermissionsDialog,
+                icon: const Icon(Icons.restart_alt),
+                label: Text('Reset Permissions',
+                    style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.orange[600],
+                  side: BorderSide(color: Colors.orange[600]!),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
 
             // Sign Out Button
             SizedBox(
@@ -976,161 +1039,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
         ],
       ),
-    );
-  }
-
-  Widget _buildPermissionsCard({
-    required Color cardColor,
-    required Color? textColor,
-    required Color? subtitleColor,
-    required bool isDark,
-  }) {
-    return _buildSettingsCard(
-      cardColor: cardColor,
-      children: [
-        _buildPermissionTile(
-          icon: Icons.storage,
-          title: 'Storage',
-          subtitle: 'Manage document uploads',
-          textColor: textColor,
-          subtitleColor: subtitleColor,
-          permissionKey: PermissionService.storagePermKey,
-          onReset: () async {
-            await PermissionService.clearPermissionPreference(
-              PermissionService.storagePermKey,
-            );
-            setState(() {});
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Storage permission reset. You\'ll be asked again.',
-                    style: GoogleFonts.inter(),
-                  ),
-                  backgroundColor: Colors.blue[600],
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-            }
-          },
-        ),
-        Divider(height: 1, color: isDark ? Colors.white24 : null),
-        _buildPermissionTile(
-          icon: Icons.photo_camera,
-          title: 'Camera',
-          subtitle: 'Take photos for reports',
-          textColor: textColor,
-          subtitleColor: subtitleColor,
-          permissionKey: PermissionService.cameraPermKey,
-          onReset: () async {
-            await PermissionService.clearPermissionPreference(
-              PermissionService.cameraPermKey,
-            );
-            setState(() {});
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Camera permission reset. You\'ll be asked again.',
-                    style: GoogleFonts.inter(),
-                  ),
-                  backgroundColor: Colors.blue[600],
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-            }
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPermissionTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required Color? textColor,
-    required Color? subtitleColor,
-    required String permissionKey,
-    required VoidCallback onReset,
-  }) {
-    return FutureBuilder<bool?>(
-      future: PermissionService.getStoredPermissionPreference(permissionKey),
-      builder: (context, snapshot) {
-        final savedPref = snapshot.data;
-        final status = savedPref == true
-            ? 'Always Allowed'
-            : savedPref == false
-                ? 'Denied'
-                : 'Not Set';
-        final statusColor = savedPref == true
-            ? Colors.green[600]
-            : savedPref == false
-                ? Colors.red[600]
-                : Colors.grey[600];
-
-        return ListTile(
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          leading: Icon(icon, color: AppTheme.primaryOrange),
-          title: Text(
-            title,
-            style: GoogleFonts.inter(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: textColor,
-            ),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 4),
-              Text(
-                subtitle,
-                style: GoogleFonts.inter(fontSize: 12, color: subtitleColor),
-              ),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: statusColor!.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  'Status: $status',
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    color: statusColor,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          trailing: savedPref == true
-              ? PopupMenuButton<String>(
-                  onSelected: (value) {
-                    if (value == 'reset') {
-                      onReset();
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: 'reset',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.refresh, size: 18),
-                          const SizedBox(width: 10),
-                          Text('Reset Permission', style: GoogleFonts.inter()),
-                        ],
-                      ),
-                    ),
-                  ],
-                  child: Icon(Icons.more_vert, color: subtitleColor, size: 20),
-                )
-              : null,
-        );
-      },
     );
   }
 }

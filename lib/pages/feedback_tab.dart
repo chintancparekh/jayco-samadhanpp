@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import '../../services/feedback_service.dart';
 import '../../services/document_service.dart';
+import '../../services/permission_service.dart';
 import '../../theme/app_theme.dart';
 
 class FeedbackTab extends StatefulWidget {
@@ -20,8 +21,9 @@ class FeedbackTab extends StatefulWidget {
 
 class _FeedbackTabState extends State<FeedbackTab> {
   final TextEditingController _commentController = TextEditingController();
+  final TextEditingController _keywordSearchController =
+      TextEditingController();
   String _selectedSentiment = 'complaint';
-  String _statusFilter = 'all'; // Filter: all, pending, resolved, closed
   final List<String> _attachedImagePaths = [];
   final List<Uint8List> _attachedImageBytes = [];
   final List<Map<String, dynamic>> _linkedDocuments = [];
@@ -33,7 +35,15 @@ class _FeedbackTabState extends State<FeedbackTab> {
   bool _isLoadingHistory = false;
   bool _isLoadingDocuments = false;
 
+  // Pagination and Filtering
+  int _currentPage = 0;
+  static const int _itemsPerPage = 10;
+  String _sortOrder = 'newest'; // 'newest' or 'oldest'
+
   final ImagePicker _imagePicker = ImagePicker();
+  final Connectivity _connectivity = Connectivity();
+  StreamSubscription<ConnectivityResult>? _connectivitySubscription;
+  bool _wasOnline = false;
 
   @override
   void initState() {
@@ -41,6 +51,69 @@ class _FeedbackTabState extends State<FeedbackTab> {
     _loadFeedbackHistory();
     _loadPendingDrafts();
     _loadAvailableDocuments();
+
+    // Monitor connectivity changes
+    _initConnectivityMonitoring();
+
+    // Reset pagination when search text changes
+    _keywordSearchController.addListener(() {
+      setState(() {
+        _currentPage = 0; // Reset to first page when searching
+      });
+    });
+  }
+
+  void _initConnectivityMonitoring() {
+    // Listen to connectivity changes
+    _connectivitySubscription = _connectivity.onConnectivityChanged.listen(
+      (ConnectivityResult result) {
+        final isOnline = result != ConnectivityResult.none;
+
+        print(
+            'DEBUG FEEDBACK: Connectivity changed - Online: $isOnline, Was Online: $_wasOnline');
+
+        // If just came online and has pending drafts, show notification
+        if (isOnline && !_wasOnline && _pendingDrafts.isNotEmpty) {
+          print(
+              'DEBUG FEEDBACK: Internet restored with ${_pendingDrafts.length} pending draft(s)');
+          _showPendingDraftsNotification();
+        }
+
+        _wasOnline = isOnline;
+      },
+    );
+  }
+
+  void _showPendingDraftsNotification() {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(Icons.cloud_upload_outlined, color: Colors.white),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Internet restored! You have ${_pendingDrafts.length} pending draft(s) ready to sync.',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: AppTheme.primaryOrange,
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(
+          label: 'SYNC NOW',
+          textColor: Colors.white,
+          onPressed: _syncPendingDrafts,
+        ),
+      ),
+    );
   }
 
   Future<void> _loadAvailableDocuments() async {
@@ -275,27 +348,72 @@ class _FeedbackTabState extends State<FeedbackTab> {
                     if (doc['storage_path'] != null) {
                       final url = await DocumentService.getDocumentUrl(
                           doc['storage_path']);
-                      if (url != null && await canLaunchUrl(Uri.parse(url))) {
-                        await launchUrl(
-                          Uri.parse(url),
-                          mode: LaunchMode.externalApplication,
-                        );
+                      if (url != null && url.isNotEmpty) {
+                        bool launched = false;
+                        try {
+                          launched = await launchUrl(
+                            Uri.parse(url),
+                            mode: LaunchMode.externalApplication,
+                          );
+                        } catch (e) {
+                          print('Error launching URL: $e');
+                        }
+
+                        if (!launched && mounted) {
+                          // Fallback: Show download option
+                          showDialog(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('Cannot Open File'),
+                              content: Text(
+                                'This file could not be opened directly. Would you like to download it instead?',
+                                style: GoogleFonts.inter(),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(context).pop(),
+                                  child: const Text('Cancel'),
+                                ),
+                                ElevatedButton.icon(
+                                  onPressed: () {
+                                    Navigator.of(context).pop();
+                                    launchUrl(
+                                      Uri.parse(url),
+                                      mode: LaunchMode.platformDefault,
+                                    );
+                                  },
+                                  icon: const Icon(Icons.download),
+                                  label: const Text('Download'),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
                       } else {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'Could not open document',
+                              'Failed to load document',
                               style: GoogleFonts.inter(),
                             ),
                             backgroundColor: Colors.red[600],
                           ),
                         );
                       }
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Document path not found',
+                            style: GoogleFonts.inter(),
+                          ),
+                          backgroundColor: Colors.red[600],
+                        ),
+                      );
                     }
-                    Navigator.pop(context);
                   },
                   icon: const Icon(Icons.open_in_browser),
-                  label: Text('View Document', style: GoogleFonts.inter()),
+                  label: const Text('View Document'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.primaryOrange,
                   ),
@@ -304,12 +422,6 @@ class _FeedbackTabState extends State<FeedbackTab> {
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Close', style: GoogleFonts.inter()),
-          ),
-        ],
       ),
     );
   }
@@ -343,6 +455,8 @@ class _FeedbackTabState extends State<FeedbackTab> {
   @override
   void dispose() {
     _commentController.dispose();
+    _keywordSearchController.dispose();
+    _connectivitySubscription?.cancel();
     super.dispose();
   }
 
@@ -352,6 +466,7 @@ class _FeedbackTabState extends State<FeedbackTab> {
     setState(() {
       _feedbackHistory = history;
       _isLoadingHistory = false;
+      _currentPage = 0; // Reset to first page when loading new feedback
     });
   }
 
@@ -376,6 +491,14 @@ class _FeedbackTabState extends State<FeedbackTab> {
 
   Future<void> _pickImageFromGallery() async {
     try {
+      // Request storage permission on-demand (photos/gallery access)
+      final hasStoragePermission =
+          await PermissionService.requestStoragePermission(context);
+      if (!hasStoragePermission) {
+        _showErrorMessage('Storage permission is required to access photos');
+        return;
+      }
+
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.image,
         allowMultiple: true,
@@ -422,9 +545,11 @@ class _FeedbackTabState extends State<FeedbackTab> {
 
   Future<void> _pickImageFromCamera() async {
     try {
-      final hasPermission = await Permission.camera.request();
-      if (!hasPermission.isGranted) {
-        _showErrorMessage('Camera permission denied');
+      // Request camera permission on-demand (camera capture)
+      final hasCameraPermission =
+          await PermissionService.requestCameraPermission(context);
+      if (!hasCameraPermission) {
+        _showErrorMessage('Camera permission is required to capture photos');
         return;
       }
 
@@ -520,6 +645,8 @@ class _FeedbackTabState extends State<FeedbackTab> {
           commentText: _commentController.text.trim(),
           sentiment: _selectedSentiment,
           attachmentPaths: _attachedImagePaths,
+          linkedDocuments:
+              _linkedDocuments.isNotEmpty ? _linkedDocuments : null,
         );
 
         _showErrorMessage(
@@ -562,6 +689,223 @@ class _FeedbackTabState extends State<FeedbackTab> {
     );
   }
 
+  void _showPendingDraftsBottomSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        minChildSize: 0.5,
+        builder: (context, scrollController) => Column(
+          children: [
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey[300],
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Icon(Icons.drafts_outlined,
+                          color: AppTheme.primaryOrange, size: 24),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Pending Drafts',
+                          style: GoogleFonts.inter(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${_pendingDrafts.length}',
+                        style: GoogleFonts.inter(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.primaryOrange,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Divider(color: Colors.grey[200]),
+            // Draft List
+            Expanded(
+              child: _pendingDrafts.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.check_circle_outline,
+                              color: Colors.green[400], size: 48),
+                          const SizedBox(height: 12),
+                          Text(
+                            'No pending drafts',
+                            style: GoogleFonts.inter(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey[600],
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: scrollController,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: _pendingDrafts.length,
+                      itemBuilder: (context, index) {
+                        final draft = _pendingDrafts[index];
+                        final comment = draft['comment_text'] ?? '';
+                        final sentiment = draft['sentiment'] ?? 'general';
+                        final attachments =
+                            (draft['attachment_paths'] as String?)
+                                    ?.split('|') ??
+                                [];
+                        final attachmentCount =
+                            attachments.where((a) => a.isNotEmpty).length;
+
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Draft ID and Type
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.orange[50],
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        sentiment.toUpperCase(),
+                                        style: GoogleFonts.inter(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.orange[700],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Draft ${index + 1}',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.grey[600],
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.cloud_off_outlined,
+                                      size: 16,
+                                      color: Colors.orange[600],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                // Comment Preview
+                                Text(
+                                  comment.isEmpty ? '(Empty comment)' : comment,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    height: 1.5,
+                                  ),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (attachmentCount > 0) ...[
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.image_outlined,
+                                        size: 14,
+                                        color: Colors.grey[500],
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '$attachmentCount image(s) attached',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          color: Colors.grey[600],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            // Sync Button
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _isSyncing ? null : _syncPendingDrafts,
+                  icon: _isSyncing
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              Colors.white,
+                            ),
+                          ),
+                        )
+                      : const Icon(Icons.cloud_upload_outlined),
+                  label: Text(
+                    _isSyncing ? 'Syncing...' : 'Sync All Drafts',
+                    style: GoogleFonts.inter(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    backgroundColor: AppTheme.primaryOrange,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -596,56 +940,85 @@ class _FeedbackTabState extends State<FeedbackTab> {
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: Colors.orange[200]!),
                 ),
-                child: Row(
+                child: Column(
                   children: [
-                    Icon(Icons.cloud_off_outlined,
-                        color: Colors.orange[700], size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'You have ${_pendingDrafts.length} pending issue draft(s)',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.orange[700],
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'These will be synced when you\'re back online',
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              color: Colors.orange[600],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    OutlinedButton(
-                      onPressed: _isSyncing ? null : _syncPendingDrafts,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.orange[700],
-                        side:
-                            BorderSide(color: Colors.orange[700]!, width: 1.5),
-                      ),
-                      child: _isSyncing
-                          ? SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  Colors.orange[700]!,
+                    Row(
+                      children: [
+                        Icon(Icons.cloud_off_outlined,
+                            color: Colors.orange[700], size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'You have ${_pendingDrafts.length} pending issue draft(s)',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.orange[700],
                                 ),
                               ),
-                            )
-                          : Text(
-                              'Sync Now',
-                              style: GoogleFonts.inter(fontSize: 11),
+                              const SizedBox(height: 4),
+                              Text(
+                                'These will be synced when you\'re back online',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11,
+                                  color: Colors.orange[600],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    // Action Buttons
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _showPendingDraftsBottomSheet,
+                          icon: const Icon(Icons.visibility_outlined, size: 16),
+                          label: Text(
+                            'View',
+                            style: GoogleFonts.inter(fontSize: 11),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.orange[700],
+                            side: BorderSide(
+                              color: Colors.orange[700]!,
+                              width: 1.5,
                             ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: _isSyncing ? null : _syncPendingDrafts,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.orange[700],
+                          ),
+                          child: _isSyncing
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Colors.white,
+                                    ),
+                                  ),
+                                )
+                              : Text(
+                                  'Sync Now',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -966,7 +1339,7 @@ class _FeedbackTabState extends State<FeedbackTab> {
 
             const SizedBox(height: 28),
 
-            // Issue History Section
+            // Issue History Section Header with Sort
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -980,38 +1353,67 @@ class _FeedbackTabState extends State<FeedbackTab> {
                 if (_feedbackHistory.isNotEmpty)
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: Colors.grey[200],
+                      border: Border.all(color: Colors.grey[300]!),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Text(
-                      '${_getFilteredFeedback().length}/${_feedbackHistory.length}',
-                      style: GoogleFonts.inter(
-                          fontSize: 12, color: AppTheme.primaryOrange),
+                    child: DropdownButton<String>(
+                      value: _sortOrder,
+                      isDense: true,
+                      underline: const SizedBox(),
+                      items: [
+                        DropdownMenuItem(
+                          value: 'newest',
+                          child: Row(
+                            children: [
+                              Icon(Icons.arrow_downward,
+                                  size: 16, color: Colors.grey[600]),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Most Recent',
+                                style: GoogleFonts.inter(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: 'oldest',
+                          child: Row(
+                            children: [
+                              Icon(Icons.arrow_upward,
+                                  size: 16, color: Colors.grey[600]),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Oldest First',
+                                style: GoogleFonts.inter(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() {
+                            _sortOrder = value;
+                            _currentPage = 0; // Reset to first page
+                          });
+                        }
+                      },
                     ),
                   ),
               ],
             ),
             const SizedBox(height: 12),
 
-            // Status Filter Chips
+            // Keyword Search Box
             if (_feedbackHistory.isNotEmpty)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _buildStatusChip('all', 'All'),
-                    const SizedBox(width: 8),
-                    _buildStatusChip('pending', 'Pending'),
-                    const SizedBox(width: 8),
-                    _buildStatusChip('resolved', 'Resolved'),
-                    const SizedBox(width: 8),
-                    _buildStatusChip('closed', 'Closed'),
-                  ],
-                ),
+              Column(
+                children: [
+                  _buildKeywordSearchBox(),
+                  const SizedBox(height: 12),
+                ],
               ),
-            const SizedBox(height: 12),
 
             if (_isLoadingHistory)
               const Center(
@@ -1064,14 +1466,78 @@ class _FeedbackTabState extends State<FeedbackTab> {
                 ),
               )
             else
-              ListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _getFilteredFeedback().length,
-                itemBuilder: (context, index) {
-                  final feedback = _getFilteredFeedback()[index];
-                  return _buildFeedbackCard(feedback);
-                },
+              Column(
+                children: [
+                  // Issues List (Paginated)
+                  ListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _getPaginatedFeedback().length,
+                    itemBuilder: (context, index) {
+                      final feedback = _getPaginatedFeedback()[index];
+                      return _buildFeedbackCard(feedback);
+                    },
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Pagination Controls
+                  if (_getTotalPages() > 1)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey[300]!),
+                        borderRadius: BorderRadius.circular(8),
+                        color: Colors.grey[50],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _currentPage > 0
+                                ? () {
+                                    setState(() => _currentPage--);
+                                    // Scroll to top of list
+                                  }
+                                : null,
+                            icon: const Icon(Icons.arrow_back, size: 18),
+                            label: Text('Previous',
+                                style: GoogleFonts.inter(fontSize: 12)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primaryOrange,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor: Colors.grey[300],
+                              disabledForegroundColor: Colors.grey[600],
+                            ),
+                          ),
+                          Text(
+                            'Page ${_currentPage + 1} of ${_getTotalPages()} (${_getFilteredFeedback().length} total issues)',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.grey[700],
+                            ),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: _currentPage < _getTotalPages() - 1
+                                ? () {
+                                    setState(() => _currentPage++);
+                                  }
+                                : null,
+                            label: Text('Next',
+                                style: GoogleFonts.inter(fontSize: 12)),
+                            icon: const Icon(Icons.arrow_forward, size: 18),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primaryOrange,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor: Colors.grey[300],
+                              disabledForegroundColor: Colors.grey[600],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
           ],
         ),
@@ -1079,36 +1545,138 @@ class _FeedbackTabState extends State<FeedbackTab> {
     );
   }
 
-  /// Filter feedback based on selected status
+  /// Filter feedback based on keyword search
   List<Map<String, dynamic>> _getFilteredFeedback() {
-    if (_statusFilter == 'all') {
-      return _feedbackHistory;
+    final searchText = _keywordSearchController.text.trim().toLowerCase();
+
+    List<Map<String, dynamic>> filtered = _feedbackHistory;
+
+    if (searchText.isNotEmpty) {
+      final searchKeywords = searchText.split(RegExp(r'\s+'));
+
+      filtered = _feedbackHistory.where((feedback) {
+        // Get all searchable fields
+        final commentText =
+            (feedback['comment_text'] as String? ?? '').toLowerCase();
+        final keywords = List<String>.from(feedback['keywords'] ?? []);
+        final attachmentPaths =
+            List<String>.from(feedback['attachment_paths'] ?? []);
+        final linkedDocNames = (feedback['linked_documents'] as List? ?? [])
+            .map<String>(
+                (doc) => (doc['file_name'] as String? ?? '').toLowerCase())
+            .join(' ');
+
+        // Combine all searchable text
+        final searchableText =
+            '$commentText ${keywords.join(' ')} $attachmentPaths $linkedDocNames'
+                .toLowerCase();
+
+        // Check if ALL search keywords are found in the searchable text (AND logic)
+        return searchKeywords
+            .every((keyword) => searchableText.contains(keyword));
+      }).toList();
     }
-    return _feedbackHistory
-        .where((feedback) => (feedback['status'] ?? 'pending') == _statusFilter)
-        .toList();
+
+    // Apply sorting
+    if (_sortOrder == 'newest') {
+      filtered.sort((a, b) {
+        final dateA =
+            DateTime.tryParse(a['created_at'] ?? '') ?? DateTime.now();
+        final dateB =
+            DateTime.tryParse(b['created_at'] ?? '') ?? DateTime.now();
+        return dateB.compareTo(dateA); // Newest first
+      });
+    } else {
+      filtered.sort((a, b) {
+        final dateA =
+            DateTime.tryParse(a['created_at'] ?? '') ?? DateTime.now();
+        final dateB =
+            DateTime.tryParse(b['created_at'] ?? '') ?? DateTime.now();
+        return dateA.compareTo(dateB); // Oldest first
+      });
+    }
+
+    return filtered;
   }
 
-  Widget _buildStatusChip(String value, String label) {
-    final isSelected = _statusFilter == value;
-    return FilterChip(
-      label: Text(label, style: GoogleFonts.inter()),
-      selected: isSelected,
-      onSelected: (selected) {
-        setState(() => _statusFilter = value);
-      },
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF2C2C2C)
-          : Colors.white,
-      selectedColor: FeedbackService.getStatusColor(value),
-      labelStyle: GoogleFonts.inter(
-        color: isSelected
-            ? Colors.white
-            : (Theme.of(context).brightness == Brightness.dark
-                ? Colors.white
-                : Colors.black87),
-        fontWeight: FontWeight.w500,
-      ),
+  /// Get paginated feedback for current page
+  List<Map<String, dynamic>> _getPaginatedFeedback() {
+    final allFiltered = _getFilteredFeedback();
+    final startIndex = _currentPage * _itemsPerPage;
+    final endIndex = startIndex + _itemsPerPage;
+
+    if (startIndex >= allFiltered.length) {
+      return [];
+    }
+
+    return allFiltered.sublist(
+      startIndex,
+      endIndex > allFiltered.length ? allFiltered.length : endIndex,
+    );
+  }
+
+  /// Get total number of pages
+  int _getTotalPages() {
+    final total = _getFilteredFeedback().length;
+    return (total / _itemsPerPage).ceil();
+  }
+
+  Widget _buildKeywordSearchBox() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Search by Keywords',
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Colors.grey[700],
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _keywordSearchController,
+          onChanged: (value) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: 'Search by keywords (e.g., "upload error", "pdf")',
+            hintStyle: GoogleFonts.inter(color: Colors.grey[400]),
+            prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: _keywordSearchController.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () {
+                      _keywordSearchController.clear();
+                      setState(() {});
+                    },
+                  )
+                : null,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: Colors.grey[300]!),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(
+                color: AppTheme.primaryOrange,
+                width: 2,
+              ),
+            ),
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+          style: GoogleFonts.inter(),
+        ),
+        if (_keywordSearchController.text.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Tips: Separate multiple keywords with spaces. All keywords must match.',
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              color: Colors.grey[500],
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -1148,9 +1716,69 @@ class _FeedbackTabState extends State<FeedbackTab> {
     );
   }
 
+  /// Build highlighted text based on search keywords
+  Widget _buildHighlightedText(String text, TextStyle baseStyle) {
+    final searchText = _keywordSearchController.text.trim().toLowerCase();
+
+    if (searchText.isEmpty) {
+      return Text(
+        text,
+        style: baseStyle,
+      );
+    }
+
+    final searchKeywords = searchText.split(RegExp(r'\s+'));
+    final lowerText = text.toLowerCase();
+    final List<TextSpan> spans = [];
+
+    int currentIndex = 0;
+
+    while (currentIndex < text.length) {
+      bool foundKeyword = false;
+
+      // Check which keyword matches at current position
+      for (final keyword in searchKeywords) {
+        if (currentIndex + keyword.length <= text.length) {
+          if (lowerText.substring(
+                  currentIndex, currentIndex + keyword.length) ==
+              keyword) {
+            // Found a matching keyword - add highlighted span
+            spans.add(
+              TextSpan(
+                text:
+                    text.substring(currentIndex, currentIndex + keyword.length),
+                style: baseStyle.copyWith(
+                  backgroundColor: Colors.yellow[300],
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            );
+            currentIndex += keyword.length;
+            foundKeyword = true;
+            break;
+          }
+        }
+      }
+
+      if (!foundKeyword) {
+        // No keyword match - add normal span
+        spans.add(
+          TextSpan(
+            text: text[currentIndex],
+            style: baseStyle,
+          ),
+        );
+        currentIndex++;
+      }
+    }
+
+    return RichText(
+      text: TextSpan(children: spans),
+    );
+  }
+
   Widget _buildFeedbackCard(Map<String, dynamic> feedback) {
     final sentiment = feedback['sentiment'] ?? 'general';
-    final status = feedback['status'] ?? 'pending';
     final createdAt = DateTime.parse(feedback['created_at']);
     final attachmentPaths =
         List<String>.from(feedback['attachment_paths'] ?? []);
@@ -1190,25 +1818,6 @@ class _FeedbackTabState extends State<FeedbackTab> {
                 ),
                 Row(
                   children: [
-                    // Status Badge
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: FeedbackService.getStatusColor(status)
-                            .withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        status[0].toUpperCase() + status.substring(1),
-                        style: GoogleFonts.inter(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: FeedbackService.getStatusColor(status),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
                     // Action Menu
                     PopupMenuButton<String>(
                       icon: Icon(Icons.more_vert,
@@ -1265,70 +1874,9 @@ class _FeedbackTabState extends State<FeedbackTab> {
                               }
                             }
                           }
-                        } else if (choice.startsWith('status:')) {
-                          final newStatus = choice.substring(7);
-                          final success =
-                              await FeedbackService.updateFeedbackStatus(
-                                  feedback['id'], newStatus);
-                          if (success) {
-                            _loadFeedbackHistory();
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                      'Status updated to ${newStatus[0].toUpperCase() + newStatus.substring(1)}'),
-                                  backgroundColor: Colors.green[600],
-                                ),
-                              );
-                            }
-                          } else {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: const Text(
-                                      'Failed to update status. Please try again.'),
-                                  backgroundColor: Colors.red[600],
-                                ),
-                              );
-                            }
-                          }
                         }
                       },
                       itemBuilder: (context) => [
-                        if (status != 'resolved')
-                          const PopupMenuItem<String>(
-                            value: 'status:resolved',
-                            child: Row(
-                              children: [
-                                Icon(Icons.check_circle_outline, size: 18),
-                                SizedBox(width: 8),
-                                Text('Mark Resolved'),
-                              ],
-                            ),
-                          ),
-                        if (status != 'closed')
-                          const PopupMenuItem<String>(
-                            value: 'status:closed',
-                            child: Row(
-                              children: [
-                                Icon(Icons.done_all, size: 18),
-                                SizedBox(width: 8),
-                                Text('Mark Closed'),
-                              ],
-                            ),
-                          ),
-                        if (status != 'pending')
-                          const PopupMenuItem<String>(
-                            value: 'status:pending',
-                            child: Row(
-                              children: [
-                                Icon(Icons.schedule, size: 18),
-                                SizedBox(width: 8),
-                                Text('Mark Pending'),
-                              ],
-                            ),
-                          ),
-                        const PopupMenuDivider(),
                         const PopupMenuItem<String>(
                           value: 'delete',
                           child: Row(
@@ -1336,7 +1884,7 @@ class _FeedbackTabState extends State<FeedbackTab> {
                               Icon(Icons.delete_outline,
                                   size: 18, color: Colors.red),
                               SizedBox(width: 8),
-                              Text('Delete',
+                              Text('Delete Issue',
                                   style: TextStyle(color: Colors.red)),
                             ],
                           ),
@@ -1349,10 +1897,10 @@ class _FeedbackTabState extends State<FeedbackTab> {
             ),
             const SizedBox(height: 10),
 
-            // Comment Text
-            Text(
+            // Comment Text with Keyword Highlighting
+            _buildHighlightedText(
               feedback['comment_text'] ?? '',
-              style: GoogleFonts.inter(
+              GoogleFonts.inter(
                 fontSize: 13,
                 height: 1.5,
                 color: Theme.of(context).brightness == Brightness.dark
@@ -1698,24 +2246,48 @@ class _FeedbackTabState extends State<FeedbackTab> {
                                     );
                                   } else {
                                     // For non-images, try to open externally
-                                    if (await canLaunchUrl(Uri.parse(url))) {
-                                      await launchUrl(
-                                        Uri.parse(url),
+                                    bool launched = false;
+                                    try {
+                                      final uri = Uri.parse(url);
+                                      launched = await launchUrl(
+                                        uri,
                                         mode: LaunchMode.externalApplication,
                                       );
-                                    } else {
-                                      if (mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              'Could not open document',
-                                              style: GoogleFonts.inter(),
-                                            ),
-                                            backgroundColor: Colors.red[600],
+                                    } catch (e) {
+                                      print('Error launching URL: $e');
+                                    }
+
+                                    if (!launched && mounted) {
+                                      // If external app fails, show download option
+                                      showDialog(
+                                        context: context,
+                                        builder: (context) => AlertDialog(
+                                          title: const Text('Cannot Open File'),
+                                          content: Text(
+                                            'This file could not be opened directly. Would you like to download it instead?',
+                                            style: GoogleFonts.inter(),
                                           ),
-                                        );
-                                      }
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.of(context).pop(),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            ElevatedButton.icon(
+                                              onPressed: () {
+                                                Navigator.of(context).pop();
+                                                launchUrl(
+                                                  Uri.parse(url),
+                                                  mode: LaunchMode
+                                                      .platformDefault,
+                                                );
+                                              },
+                                              icon: const Icon(Icons.download),
+                                              label: const Text('Download'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
                                     }
                                   }
                                 },

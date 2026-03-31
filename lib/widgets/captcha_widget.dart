@@ -38,14 +38,14 @@ class _CaptchaWidgetState extends State<CaptchaWidget> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
               Icon(
                 Icons.security,
                 color: AppTheme.primaryOrange,
                 size: 20,
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: 8),
               Text(
                 'Security Verification',
                 style: TextStyle(
@@ -104,7 +104,7 @@ class _CaptchaWidgetState extends State<CaptchaWidget> {
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: AppTheme.primaryOrange),
+                borderSide: const BorderSide(color: AppTheme.primaryOrange),
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,

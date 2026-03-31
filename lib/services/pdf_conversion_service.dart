@@ -106,7 +106,7 @@ class PDFConversionService {
 
       final pdfBytes = await pdf.save();
       print(
-          '${successfulImages} images converted to multi-page PDF successfully');
+          '$successfulImages images converted to multi-page PDF successfully');
       print('DEBUG PDF: Final PDF size: ${pdfBytes.length} bytes');
       return pdfBytes;
     } catch (e) {

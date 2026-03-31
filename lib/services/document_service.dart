@@ -188,14 +188,61 @@ class DocumentService {
   }
 
   // Get document download URL
+  /// Get MIME type based on file extension
+  static String _getMimeType(String fileName) {
+    final ext = fileName.toLowerCase().split('.').last;
+    final mimeTypes = {
+      'pdf': 'application/pdf',
+      'doc': 'application/msword',
+      'docx':
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls': 'application/vnd.ms-excel',
+      'xlsx':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt': 'application/vnd.ms-powerpoint',
+      'pptx':
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
+      'gif': 'image/gif',
+      'webp': 'image/webp',
+      'txt': 'text/plain',
+      'zip': 'application/zip',
+      'csv': 'text/csv',
+    };
+    return mimeTypes[ext] ?? 'application/octet-stream';
+  }
+
   static Future<String?> getDocumentUrl(String storagePath) async {
     try {
-      final downloadUrl =
+      print('DEBUG DOCS: Generating URL for storage path: $storagePath');
+
+      // Use public URL for viewing (avoids browser issues with signed URLs)
+      // Public URLs work with Supabase storage when bucket is set to public
+      final baseUrl =
           _supabase.storage.from('documents').getPublicUrl(storagePath);
-      print('Generated download URL: $downloadUrl');
-      return downloadUrl;
+
+      print('DEBUG DOCS: ✓ Generated public URL for viewing');
+
+      // Check if URL is valid
+      if (baseUrl.isEmpty) {
+        print('ERROR DOCS: Generated URL is empty');
+        return null;
+      }
+
+      // Extract file name from path for debugging
+      final fileName = storagePath.split('/').last;
+      final mimeType = _getMimeType(fileName);
+
+      print('DEBUG DOCS: File: $fileName, MIME type: $mimeType');
+      print('DEBUG DOCS: Full URL: $baseUrl');
+
+      // Return URL as-is for viewing (no download parameter)
+      // Browser will handle based on file type
+      return baseUrl;
     } catch (e) {
-      print('Error getting document URL: $e');
+      print('ERROR DOCS: Failed to generate document URL: $e');
       return null;
     }
   }

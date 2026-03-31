@@ -112,7 +112,7 @@ class ContactsService {
       // TODO: Implement storage using SharedPreferences or your preferred method
       // This is a placeholder implementation
       return [
-        EmergencyContact(
+        const EmergencyContact(
           id: '1',
           name: 'Emergency Services',
           phone: '911',

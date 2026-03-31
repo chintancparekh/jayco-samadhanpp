@@ -5,7 +5,6 @@ import '../services/auth_service.dart';
 import '../widgets/app_logo.dart';
 import '../theme/app_theme.dart';
 import 'login_page.dart';
-import 'home_page.dart';
 
 class SignUpPage extends StatefulWidget {
   const SignUpPage({super.key});

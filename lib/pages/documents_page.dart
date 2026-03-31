@@ -28,11 +28,13 @@ class DocumentsPage extends StatefulWidget {
 class _DocumentsPageState extends State<DocumentsPage>
     with TickerProviderStateMixin {
   late TabController _tabController;
+  late AnimationController _fadeAnimationController;
   String? userEmail;
   List<Map<String, dynamic>> uploadedDocuments = [];
   List<Map<String, dynamic>> userFolders = [];
   String? selectedFolderId;
   bool _isOpeningUrl = false;
+  bool _isLoading = true;
 
   // Multi-image capture state
   List<Uint8List> capturedImages = [];
@@ -42,6 +44,10 @@ class _DocumentsPageState extends State<DocumentsPage>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _fadeAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    );
     _loadUserData();
     _loadDocuments();
   }
@@ -49,6 +55,7 @@ class _DocumentsPageState extends State<DocumentsPage>
   @override
   void dispose() {
     _tabController.dispose();
+    _fadeAnimationController.dispose();
     super.dispose();
   }
 
@@ -63,23 +70,33 @@ class _DocumentsPageState extends State<DocumentsPage>
 
   Future<void> _loadDocuments() async {
     try {
+      setState(() => _isLoading = true);
       final docs = await DocumentService.getUserDocumentsWithFolders(
         folderId: selectedFolderId,
       );
       final folders = await FolderService.getUserFolders(
         parentFolderId: selectedFolderId,
       );
-      setState(() {
-        uploadedDocuments = docs;
-        userFolders = folders;
-      });
+      if (mounted) {
+        setState(() {
+          uploadedDocuments = docs;
+          userFolders = folders;
+          _isLoading = false;
+        });
+        // Start fade-in animation
+        _fadeAnimationController.forward(from: 0.0);
+      }
     } catch (e) {
       print('Error loading documents: $e');
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
   Future<void> _loadAllDocuments() async {
     try {
+      setState(() => _isLoading = true);
       // Load documents from current folder
       final docs = await DocumentService.getUserDocumentsWithFolders(
         folderId: selectedFolderId,
@@ -88,12 +105,20 @@ class _DocumentsPageState extends State<DocumentsPage>
       final folders = await FolderService.getUserFolders(
         parentFolderId: selectedFolderId,
       );
-      setState(() {
-        uploadedDocuments = docs;
-        userFolders = folders;
-      });
+      if (mounted) {
+        setState(() {
+          uploadedDocuments = docs;
+          userFolders = folders;
+          _isLoading = false;
+        });
+        // Start fade-in animation
+        _fadeAnimationController.forward(from: 0.0);
+      }
     } catch (e) {
       print('Error loading documents: $e');
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -566,24 +591,20 @@ class _DocumentsPageState extends State<DocumentsPage>
 
   Future<void> _uploadDocumentManually() async {
     try {
-      print('DEBUG: Starting document upload...');
+      print('DEBUG Upload: Starting document upload...');
 
-      // Request storage permission on mobile
+      // Request storage permission on-demand (on mobile)
       if (!kIsWeb) {
-        print('DEBUG: Requesting storage permission for mobile...');
-        final hasPermission =
+        final hasStoragePermission =
             await PermissionService.requestStoragePermission(context);
-        print('DEBUG: Storage permission result: $hasPermission');
-
-        if (!hasPermission) {
-          print('DEBUG: Storage permission denied, showing error');
-          _showErrorMessage(
-              'Storage permission is required to upload documents. Please enable it in app settings.');
+        if (!hasStoragePermission) {
+          print('DEBUG Upload: Storage permission denied');
+          _showErrorMessage('Storage permission is required to upload files');
           return;
         }
       }
 
-      print('DEBUG: Launching file picker...');
+      print('DEBUG Upload: Launching file picker...');
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
@@ -591,22 +612,23 @@ class _DocumentsPageState extends State<DocumentsPage>
         withData: true, // Always get bytes data for reliability
       );
 
-      print('DEBUG: File picker result: ${result != null}');
+      print('DEBUG Upload: File picker result: ${result != null}');
 
       if (result != null && result.files.isNotEmpty) {
         final pickedFile = result.files.single;
         final fileName = pickedFile.name;
 
-        print('DEBUG: File picked: $fileName');
+        print(
+            'DEBUG Upload: File picked: $fileName (${pickedFile.size} bytes)');
 
-        // Show folder selection first
+        // Show folder selection
         await _showUploadFolderSelectionDialog(
           onFolderSelected: (selectedFolder) {
             if (kIsWeb) {
               // Web: use bytes
               final bytes = pickedFile.bytes;
               if (bytes != null) {
-                print('DEBUG: Web upload with bytes: ${bytes.length}');
+                print('DEBUG Upload: Web upload with bytes: ${bytes.length}');
                 _showDocumentTypeSelectionWeb(bytes, fileName, selectedFolder);
               } else {
                 _showErrorMessage('Could not read file data');
@@ -615,12 +637,12 @@ class _DocumentsPageState extends State<DocumentsPage>
               // Mobile: prefer bytes if available, fallback to file path
               if (pickedFile.bytes != null) {
                 print(
-                    'DEBUG: Mobile upload with bytes: ${pickedFile.bytes!.length}');
+                    'DEBUG Upload: Mobile upload with bytes: ${pickedFile.bytes!.length}');
                 _showDocumentTypeSelectionWeb(
                     pickedFile.bytes!, fileName, selectedFolder);
               } else if (pickedFile.path != null) {
                 print(
-                    'DEBUG: Mobile upload with file path: ${pickedFile.path}');
+                    'DEBUG Upload: Mobile upload with file path: ${pickedFile.path}');
                 final file = File(pickedFile.path!);
                 _showDocumentTypeSelection(file, fileName, selectedFolder);
               } else {
@@ -630,22 +652,34 @@ class _DocumentsPageState extends State<DocumentsPage>
           },
         );
       } else {
-        print('DEBUG: No file selected or picker cancelled');
+        print('DEBUG Upload: No file selected or picker cancelled');
       }
     } catch (e) {
-      print('ERROR: File picker exception: $e');
+      print('ERROR Upload: File picker exception: $e');
       _showErrorMessage('Error picking file: ${e.toString()}');
     }
   }
 
   Future<void> _uploadFromCamera() async {
     try {
-      // Request storage permission on mobile
+      print('DEBUG Camera: Starting camera upload flow...');
+
+      // Request camera and storage permissions on-demand (on mobile)
       if (!kIsWeb) {
-        final hasPermission =
+        final hasCameraPermission =
+            await PermissionService.requestCameraPermission(context);
+        if (!hasCameraPermission) {
+          print('DEBUG Camera: Camera permission denied');
+          _showErrorMessage('Camera permission is required to take photos');
+          return;
+        }
+
+        final hasStoragePermission =
             await PermissionService.requestStoragePermission(context);
-        if (!hasPermission) {
-          _showErrorMessage('Storage permission is required');
+        if (!hasStoragePermission) {
+          print('DEBUG Camera: Storage permission denied');
+          _showErrorMessage(
+              'Storage permission is required to save photos temporarily');
           return;
         }
       }
@@ -654,7 +688,8 @@ class _DocumentsPageState extends State<DocumentsPage>
       String? fileName;
 
       if (kIsWeb) {
-        // Web: Use file picker to select images (simpler than nested dialogs)
+        // Web: Use file picker to select images (NO camera on web)
+        print('DEBUG Camera: Web platform - using file picker for images');
         try {
           FilePickerResult? result = await FilePicker.platform.pickFiles(
             type: FileType.custom,
@@ -675,17 +710,8 @@ class _DocumentsPageState extends State<DocumentsPage>
           }
         }
       } else {
-        // Mobile: Use native camera
-        final hasPermission =
-            await PermissionService.requestCameraPermission(context);
-
-        if (!hasPermission) {
-          if (mounted) {
-            _showCameraPermissionDeniedDialog();
-          }
-          return;
-        }
-
+        // Mobile: Open camera directly (permissions already checked above)
+        print('DEBUG Camera: Mobile platform - opening camera...');
         final ImagePicker picker = ImagePicker();
         final XFile? image = await picker.pickImage(
           source: ImageSource.camera,
@@ -697,12 +723,17 @@ class _DocumentsPageState extends State<DocumentsPage>
         if (image != null) {
           fileName = 'camera_${DateTime.now().millisecondsSinceEpoch}.jpg';
           imageBytes = await image.readAsBytes();
+          print(
+              'DEBUG Camera: Image captured from camera: $fileName (${imageBytes.length} bytes)');
+        } else {
+          print('DEBUG Camera: User cancelled camera');
         }
       }
 
+      // If we have image bytes, proceed with upload flow
       if (imageBytes != null && fileName != null) {
         print(
-            'DEBUG Camera: Image captured: $fileName (${imageBytes.length} bytes)');
+            'DEBUG Camera: Proceeding with upload - File: $fileName, Size: ${imageBytes.length} bytes');
 
         // Add to captured images list
         setState(() {
@@ -867,7 +898,9 @@ class _DocumentsPageState extends State<DocumentsPage>
   ) async {
     String? selectedType;
     String customType = '';
+    String customName = '';
     final customTypeController = TextEditingController();
+    final customNameController = TextEditingController();
 
     await showDialog(
       context: context,
@@ -903,7 +936,9 @@ class _DocumentsPageState extends State<DocumentsPage>
                           selectedType = value;
                           if (value != 'Other') {
                             customType = '';
+                            customName = '';
                             customTypeController.clear();
+                            customNameController.clear();
                           }
                         });
                       },
@@ -915,7 +950,7 @@ class _DocumentsPageState extends State<DocumentsPage>
                     TextField(
                       controller: customTypeController,
                       decoration: InputDecoration(
-                        labelText: 'Enter document type',
+                        labelText: 'Document Type',
                         hintText: 'e.g., Insurance Certificate',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(8),
@@ -928,6 +963,26 @@ class _DocumentsPageState extends State<DocumentsPage>
                       ),
                       onChanged: (value) {
                         customType = value;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: customNameController,
+                      decoration: InputDecoration(
+                        labelText: 'Document Name',
+                        hintText: 'e.g., Policy #12345678',
+                        helperText: 'Give this document a meaningful name',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide:
+                              const BorderSide(color: AppTheme.primaryOrange),
+                        ),
+                      ),
+                      onChanged: (value) {
+                        customName = value;
                       },
                     ),
                   ],
@@ -946,10 +1001,17 @@ class _DocumentsPageState extends State<DocumentsPage>
                             selectedType == 'Other' && customType.isNotEmpty
                                 ? customType
                                 : selectedType!;
+
+                        // Use custom name if provided for "Other" type, otherwise use original fileName
+                        final finalFileName =
+                            selectedType == 'Other' && customName.isNotEmpty
+                                ? customName
+                                : fileName;
+
                         Navigator.of(context).pop();
                         _uploadDocumentBytes(
                           fileBytes,
-                          fileName,
+                          finalFileName,
                           docType,
                           folderId,
                         );
@@ -1050,90 +1112,15 @@ class _DocumentsPageState extends State<DocumentsPage>
     }
   }
 
-  void _showCameraPermissionDeniedDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.camera_alt, color: AppTheme.primaryOrange),
-            const SizedBox(width: 12),
-            Text(
-              'Camera Access Required',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'To upload documents using your camera, please allow camera access.',
-              style: GoogleFonts.inter(color: Colors.grey[700], height: 1.5),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.orange[50],
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.orange[200]!),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline, color: Colors.orange[700], size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'You can enable camera access in your device settings.',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        color: Colors.orange[800],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(
-              'Cancel',
-              style: GoogleFonts.inter(color: Colors.grey[600]),
-            ),
-          ),
-          ElevatedButton.icon(
-            onPressed: () async {
-              Navigator.of(context).pop();
-              await PermissionService.openSettings();
-            },
-            icon: const Icon(Icons.settings, size: 18),
-            label: Text('Open Settings', style: GoogleFonts.inter()),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryOrange,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   // Web version - uses bytes
   Future<void> _showDocumentTypeSelectionWeb(
       Uint8List fileBytes, String fileName,
       [String? folderId]) async {
     String? selectedType;
     String customType = '';
+    String customName = '';
     final customTypeController = TextEditingController();
+    final customNameController = TextEditingController();
 
     await showDialog(
       context: context,
@@ -1169,7 +1156,9 @@ class _DocumentsPageState extends State<DocumentsPage>
                           selectedType = value;
                           if (value != 'Other') {
                             customType = '';
+                            customName = '';
                             customTypeController.clear();
+                            customNameController.clear();
                           }
                         });
                       },
@@ -1181,7 +1170,7 @@ class _DocumentsPageState extends State<DocumentsPage>
                     TextField(
                       controller: customTypeController,
                       decoration: InputDecoration(
-                        labelText: 'Enter document type',
+                        labelText: 'Document Type',
                         hintText: 'e.g., Insurance Certificate',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(8),
@@ -1194,6 +1183,26 @@ class _DocumentsPageState extends State<DocumentsPage>
                       ),
                       onChanged: (value) {
                         customType = value;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: customNameController,
+                      decoration: InputDecoration(
+                        labelText: 'Document Name',
+                        hintText: 'e.g., Policy #12345678',
+                        helperText: 'Give this document a meaningful name',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide:
+                              const BorderSide(color: AppTheme.primaryOrange),
+                        ),
+                      ),
+                      onChanged: (value) {
+                        customName = value;
                       },
                     ),
                   ],
@@ -1212,9 +1221,16 @@ class _DocumentsPageState extends State<DocumentsPage>
                             selectedType == 'Other' && customType.isNotEmpty
                                 ? customType
                                 : selectedType!;
+
+                        // Use custom name if provided for "Other" type, otherwise use original fileName
+                        final finalFileName =
+                            selectedType == 'Other' && customName.isNotEmpty
+                                ? customName
+                                : fileName;
+
                         Navigator.of(context).pop();
                         _showReviewDialogWeb(
-                            fileBytes, fileName, docType, folderId);
+                            fileBytes, finalFileName, docType, folderId);
                       }
                     : null,
                 style: ElevatedButton.styleFrom(
@@ -1365,7 +1381,9 @@ class _DocumentsPageState extends State<DocumentsPage>
       [String? folderId]) async {
     String? selectedType;
     String customType = '';
+    String customName = '';
     final customTypeController = TextEditingController();
+    final customNameController = TextEditingController();
 
     await showDialog(
       context: context,
@@ -1401,7 +1419,9 @@ class _DocumentsPageState extends State<DocumentsPage>
                           selectedType = value;
                           if (value != 'Other') {
                             customType = '';
+                            customName = '';
                             customTypeController.clear();
+                            customNameController.clear();
                           }
                         });
                       },
@@ -1413,7 +1433,7 @@ class _DocumentsPageState extends State<DocumentsPage>
                     TextField(
                       controller: customTypeController,
                       decoration: InputDecoration(
-                        labelText: 'Enter document type',
+                        labelText: 'Document Type',
                         hintText: 'e.g., Insurance Certificate',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(8),
@@ -1426,6 +1446,26 @@ class _DocumentsPageState extends State<DocumentsPage>
                       ),
                       onChanged: (value) {
                         customType = value;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: customNameController,
+                      decoration: InputDecoration(
+                        labelText: 'Document Name',
+                        hintText: 'e.g., Policy #12345678',
+                        helperText: 'Give this document a meaningful name',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide:
+                              const BorderSide(color: AppTheme.primaryOrange),
+                        ),
+                      ),
+                      onChanged: (value) {
+                        customName = value;
                       },
                     ),
                   ],
@@ -1444,8 +1484,16 @@ class _DocumentsPageState extends State<DocumentsPage>
                             selectedType == 'Other' && customType.isNotEmpty
                                 ? customType
                                 : selectedType!;
+
+                        // Use custom name if provided for "Other" type, otherwise use original fileName
+                        final finalFileName =
+                            selectedType == 'Other' && customName.isNotEmpty
+                                ? customName
+                                : fileName;
+
                         Navigator.of(context).pop();
-                        _showReviewDialog(file, fileName, docType, folderId);
+                        _showReviewDialog(
+                            file, finalFileName, docType, folderId);
                       }
                     : null,
                 style: ElevatedButton.styleFrom(
@@ -1623,10 +1671,62 @@ class _DocumentsPageState extends State<DocumentsPage>
 
   Future<void> _deleteDocument(int index) async {
     try {
-      final doc = uploadedDocuments[index];
+      // Calculate actual document index (subtract folder count from ListView index)
+      final actualDocIndex = index - userFolders.length;
+
+      // Validate index is within bounds
+      if (actualDocIndex < 0 || actualDocIndex >= uploadedDocuments.length) {
+        _showErrorMessage('Invalid document selection. Please try again.');
+        return;
+      }
+
+      final doc = uploadedDocuments[actualDocIndex];
       final docType = doc['document_type'] ?? 'Document';
+      final fileName = doc['file_name'] ?? 'Document';
+
+      // Show confirmation dialog
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Delete Document?'),
+          content: Text(
+            'Are you sure you want to delete "$fileName"? This action cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true) return;
+
+      // Show loading dialog
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          content: Row(
+            children: [
+              const CircularProgressIndicator(color: Colors.red),
+              const SizedBox(width: 20),
+              Text('Deleting...', style: GoogleFonts.inter()),
+            ],
+          ),
+        ),
+      );
+
       final success =
           await DocumentService.deleteDocument(doc['id'].toString());
+
+      if (mounted) Navigator.of(context).pop(); // Close loading dialog
 
       if (success) {
         _showDeleteMessage('Document deleted successfully');
@@ -1639,6 +1739,9 @@ class _DocumentsPageState extends State<DocumentsPage>
         _showErrorMessage('Failed to delete document');
       }
     } catch (e) {
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.of(context).pop(); // Close loading dialog if open
+      }
       _showErrorMessage('Error deleting document: ${e.toString()}');
     }
   }
@@ -1761,7 +1864,14 @@ class _DocumentsPageState extends State<DocumentsPage>
   Future<void> _openUrlExternal(String url, String fileName) async {
     try {
       print('DEBUG VIEW: Attempting to open URL: $url');
-      final uri = Uri.parse(url);
+
+      // Ensure URL has proper encoding and download parameter
+      String finalUrl = url;
+      if (!finalUrl.contains('download=')) {
+        finalUrl = url.contains('?') ? '$url&download=' : '$url?download=';
+      }
+
+      final uri = Uri.parse(finalUrl);
 
       bool launched = false;
 
@@ -1773,33 +1883,63 @@ class _DocumentsPageState extends State<DocumentsPage>
           webOnlyWindowName: '_blank',
         );
       } else {
-        // On mobile, try different strategies
+        // On mobile, try external application first (lets system choose handler)
         try {
-          // Try system default app
+          print('DEBUG VIEW: Opening with external application handler...');
           launched = await launchUrl(
             uri,
             mode: LaunchMode.externalApplication,
           );
-        } catch (e) {
-          print(
-              'DEBUG VIEW: External app failed: $e, trying in-app browser...');
-          try {
+
+          if (launched) {
+            print('DEBUG VIEW: ✓ Opened with external application');
+          } else {
+            print(
+                'DEBUG VIEW: Failed to open with external application, trying in-app browser');
             // Fallback to in-app browser
             launched = await launchUrl(
               uri,
               mode: LaunchMode.inAppBrowserView,
             );
-          } catch (e2) {
-            print('DEBUG VIEW: In-app browser failed: $e2');
-            launched = false;
           }
+        } catch (e) {
+          print('DEBUG VIEW: Launch error: $e');
+          launched = false;
         }
       }
 
       if (!launched) {
-        print('DEBUG VIEW: ❌ Failed to launch URL');
-        _showErrorMessage(
-            'Could not open document. Please try downloading it instead.');
+        print('DEBUG VIEW: ❌ Failed to launch URL, showing download option');
+        if (mounted) {
+          showDialog(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Cannot Open File'),
+              content: Text(
+                'This file could not be opened directly. Would you like to download it instead?',
+                style: GoogleFonts.inter(),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    // Trigger download by opening URL in browser
+                    await launchUrl(
+                      uri,
+                      mode: LaunchMode.platformDefault,
+                    );
+                  },
+                  icon: const Icon(Icons.download),
+                  label: const Text('Download'),
+                ),
+              ],
+            ),
+          );
+        }
       } else {
         print('DEBUG VIEW: ✓ URL opened successfully');
       }
@@ -2761,6 +2901,75 @@ class _DocumentsPageState extends State<DocumentsPage>
     }
   }
 
+  // Skeleton Loader Widgets
+  Widget _buildSkeletonLoader() {
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      itemCount: 5,
+      itemBuilder: (context, index) {
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.grey[200],
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Skeleton title
+              Container(
+                height: 16,
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Skeleton subtitle
+              Container(
+                height: 12,
+                width: 200,
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAnimatedListItem(
+    Widget child,
+    int index,
+  ) {
+    final animation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _fadeAnimationController,
+        curve: Interval(
+          (index * 0.1).clamp(0.0, 1.0),
+          ((index + 1) * 0.1).clamp(0.0, 1.0),
+          curve: Curves.easeInOut,
+        ),
+      ),
+    );
+
+    return FadeTransition(
+      opacity: animation,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.1),
+          end: Offset.zero,
+        ).animate(animation),
+        child: child,
+      ),
+    );
+  }
+
   void _showSuccessMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -2808,12 +3017,8 @@ class _DocumentsPageState extends State<DocumentsPage>
         elevation: 0.5,
         shadowColor: Colors.black.withOpacity(0.1),
         title: Text(
-          'Documents & Issues',
-          style: GoogleFonts.inter(
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
+          'Documents',
+          style: GoogleFonts.inter(fontWeight: FontWeight.w600),
         ),
         bottom: TabBar(
           controller: _tabController,
@@ -2991,241 +3196,263 @@ class _DocumentsPageState extends State<DocumentsPage>
 
               // Folders and Documents List
               Expanded(
-                child: (userFolders.isEmpty && uploadedDocuments.isEmpty)
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.folder_open,
-                                size: 64,
-                                color: isDark
-                                    ? Colors.grey[600]
-                                    : Colors.grey[400]),
-                            const SizedBox(height: 16),
-                            Text(
-                              'No documents uploaded yet',
-                              style: GoogleFonts.inter(
-                                  fontSize: 16,
-                                  color: isDark
-                                      ? Colors.grey[400]
-                                      : Colors.grey[600]),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Upload from files or camera',
-                              style: GoogleFonts.inter(
-                                  fontSize: 14, color: Colors.grey[500]),
-                            ),
-                          ],
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount:
-                            userFolders.length + uploadedDocuments.length,
-                        itemBuilder: (context, index) {
-                          // Show folders first, then documents
-                          if (index < userFolders.length) {
-                            final folder = userFolders[index];
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: cardColor,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
+                child: _isLoading
+                    ? _buildSkeletonLoader()
+                    : (userFolders.isEmpty && uploadedDocuments.isEmpty)
+                        ? Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.folder_open,
+                                    size: 64,
                                     color: isDark
-                                        ? Colors.grey[700]!
-                                        : Colors.grey[200]!),
-                              ),
-                              child: InkWell(
-                                onTap: () {
-                                  setState(() {
-                                    selectedFolderId = folder['id'].toString();
-                                  });
-                                  _loadAllDocuments();
-                                },
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        color: Colors.blue.withOpacity(0.1),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: const Icon(
-                                        Icons.folder,
-                                        color: Colors.blue,
-                                        size: 24,
-                                      ),
+                                        ? Colors.grey[600]
+                                        : Colors.grey[400]),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'No documents uploaded yet',
+                                  style: GoogleFonts.inter(
+                                      fontSize: 16,
+                                      color: isDark
+                                          ? Colors.grey[400]
+                                          : Colors.grey[600]),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Upload from files or camera',
+                                  style: GoogleFonts.inter(
+                                      fontSize: 14, color: Colors.grey[500]),
+                                ),
+                              ],
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount:
+                                userFolders.length + uploadedDocuments.length,
+                            itemBuilder: (context, index) {
+                              // Show folders first, then documents
+                              if (index < userFolders.length) {
+                                final folder = userFolders[index];
+                                return _buildAnimatedListItem(
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: cardColor,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                          color: isDark
+                                              ? Colors.grey[700]!
+                                              : Colors.grey[200]!),
                                     ),
-                                    const SizedBox(width: 16),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+                                    child: InkWell(
+                                      onTap: () {
+                                        setState(() {
+                                          selectedFolderId =
+                                              folder['id'].toString();
+                                        });
+                                        _loadAllDocuments();
+                                      },
+                                      child: Row(
                                         children: [
-                                          Text(
-                                            folder['name'] ?? 'Unnamed Folder',
-                                            style: GoogleFonts.inter(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w600,
-                                              color: textColor,
+                                          Container(
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color:
+                                                  Colors.blue.withOpacity(0.1),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                            child: const Icon(
+                                              Icons.folder,
+                                              color: Colors.blue,
+                                              size: 24,
                                             ),
                                           ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'Folder',
-                                            style: GoogleFonts.inter(
-                                              fontSize: 14,
-                                              color: isDark
-                                                  ? Colors.grey[400]
-                                                  : Colors.grey[600],
+                                          const SizedBox(width: 16),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  folder['name'] ??
+                                                      'Unnamed Folder',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: textColor,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  'Folder',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 14,
+                                                    color: isDark
+                                                        ? Colors.grey[400]
+                                                        : Colors.grey[600],
+                                                  ),
+                                                ),
+                                              ],
                                             ),
+                                          ),
+                                          PopupMenuButton<String>(
+                                            onSelected: (value) {
+                                              if (value == 'rename') {
+                                                _renameFolder(folder);
+                                              } else if (value == 'delete') {
+                                                _deleteFolder(folder);
+                                              }
+                                            },
+                                            itemBuilder:
+                                                (BuildContext context) => [
+                                              const PopupMenuItem<String>(
+                                                value: 'rename',
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.edit,
+                                                        color: Colors.purple,
+                                                        size: 18),
+                                                    SizedBox(width: 12),
+                                                    Text('Rename'),
+                                                  ],
+                                                ),
+                                              ),
+                                              const PopupMenuItem<String>(
+                                                value: 'delete',
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.delete,
+                                                        color: Colors.red,
+                                                        size: 18),
+                                                    SizedBox(width: 12),
+                                                    Text('Delete'),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ],
                                       ),
                                     ),
-                                    PopupMenuButton<String>(
-                                      onSelected: (value) {
-                                        if (value == 'rename') {
-                                          _renameFolder(folder);
-                                        } else if (value == 'delete') {
-                                          _deleteFolder(folder);
-                                        }
-                                      },
-                                      itemBuilder: (BuildContext context) => [
-                                        const PopupMenuItem<String>(
-                                          value: 'rename',
-                                          child: Row(
-                                            children: [
-                                              Icon(Icons.edit,
-                                                  color: Colors.purple,
-                                                  size: 18),
-                                              SizedBox(width: 12),
-                                              Text('Rename'),
-                                            ],
-                                          ),
-                                        ),
-                                        const PopupMenuItem<String>(
-                                          value: 'delete',
-                                          child: Row(
-                                            children: [
-                                              Icon(Icons.delete,
-                                                  color: Colors.red, size: 18),
-                                              SizedBox(width: 12),
-                                              Text('Delete'),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          } else {
-                            final doc =
-                                uploadedDocuments[index - userFolders.length];
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: cardColor,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                    color: isDark
-                                        ? Colors.grey[700]!
-                                        : Colors.grey[200]!),
-                              ),
-                              child: Row(
-                                children: [
+                                  ),
+                                  index,
+                                );
+                              } else {
+                                final doc = uploadedDocuments[
+                                    index - userFolders.length];
+                                return _buildAnimatedListItem(
                                   Container(
-                                    padding: const EdgeInsets.all(8),
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
-                                      color: AppTheme.primaryOrange
-                                          .withOpacity(0.1),
-                                      borderRadius: BorderRadius.circular(8),
+                                      color: cardColor,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                          color: isDark
+                                              ? Colors.grey[700]!
+                                              : Colors.grey[200]!),
                                     ),
-                                    child: Icon(
-                                      _getDocumentIcon(doc['file_name']),
-                                      color: AppTheme.primaryOrange,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                    child: Row(
                                       children: [
-                                        Text(
-                                          doc['document_type'] ?? 'Document',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w600,
-                                            color: textColor,
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primaryOrange
+                                                .withOpacity(0.1),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Icon(
+                                            _getDocumentIcon(doc['file_name']),
+                                            color: AppTheme.primaryOrange,
                                           ),
                                         ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          doc['file_name'] ?? '',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 14,
-                                            color: isDark
-                                                ? Colors.grey[400]
-                                                : Colors.grey[600],
+                                        const SizedBox(width: 16),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                doc['document_type'] ??
+                                                    'Document',
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: textColor,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                doc['file_name'] ?? '',
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 14,
+                                                  color: isDark
+                                                      ? Colors.grey[400]
+                                                      : Colors.grey[600],
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ],
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            IconButton(
+                                              onPressed: () =>
+                                                  _reviewExistingDocument(doc),
+                                              icon: const Icon(
+                                                  Icons.visibility_outlined),
+                                              color: AppTheme.primaryOrange,
+                                              tooltip: 'View Document',
+                                            ),
+                                            IconButton(
+                                              onPressed: () =>
+                                                  _renameDocument(doc, index),
+                                              icon: const Icon(
+                                                  Icons.edit_outlined),
+                                              color: Colors.purple[600],
+                                              tooltip: 'Rename Document',
+                                            ),
+                                            IconButton(
+                                              onPressed: () =>
+                                                  _moveDocumentToFolder(doc),
+                                              icon: const Icon(
+                                                  Icons.drive_file_move),
+                                              color: Colors.green[600],
+                                              tooltip: 'Move to Folder',
+                                            ),
+                                            IconButton(
+                                              onPressed: () =>
+                                                  _shareDocument(doc),
+                                              icon: const Icon(
+                                                  Icons.share_outlined),
+                                              color: Colors.blue[600],
+                                              tooltip: 'Share Document',
+                                            ),
+                                            IconButton(
+                                              onPressed: () =>
+                                                  _deleteDocument(index),
+                                              icon: const Icon(
+                                                  Icons.delete_outline),
+                                              color: Colors.red[400],
+                                              tooltip: 'Delete Document',
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
                                   ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        onPressed: () =>
-                                            _reviewExistingDocument(doc),
-                                        icon: const Icon(
-                                            Icons.visibility_outlined),
-                                        color: AppTheme.primaryOrange,
-                                        tooltip: 'View Document',
-                                      ),
-                                      IconButton(
-                                        onPressed: () =>
-                                            _renameDocument(doc, index),
-                                        icon: const Icon(Icons.edit_outlined),
-                                        color: Colors.purple[600],
-                                        tooltip: 'Rename Document',
-                                      ),
-                                      IconButton(
-                                        onPressed: () =>
-                                            _moveDocumentToFolder(doc),
-                                        icon: const Icon(Icons.drive_file_move),
-                                        color: Colors.green[600],
-                                        tooltip: 'Move to Folder',
-                                      ),
-                                      IconButton(
-                                        onPressed: () => _shareDocument(doc),
-                                        icon: const Icon(Icons.share_outlined),
-                                        color: Colors.blue[600],
-                                        tooltip: 'Share Document',
-                                      ),
-                                      IconButton(
-                                        onPressed: () => _deleteDocument(index),
-                                        icon: const Icon(Icons.delete_outline),
-                                        color: Colors.red[400],
-                                        tooltip: 'Delete Document',
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          }
-                        },
-                      ),
+                                  index,
+                                );
+                              }
+                            },
+                          ),
               ),
             ],
           ),

@@ -144,7 +144,7 @@ class CameraService {
 
       final files = imagesDir
           .listSync()
-          .where((entity) => entity is File)
+          .whereType<File>()
           .cast<File>()
           .where((file) {
         final extension = path.extension(file.path).toLowerCase();
