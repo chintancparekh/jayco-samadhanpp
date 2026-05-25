@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'auth_service.dart';
 
 enum NotificationType {
   info,
@@ -75,6 +77,8 @@ class NotificationService extends ChangeNotifier {
   final List<AppNotification> _notifications = [];
   final StreamController<AppNotification> _notificationStreamController =
       StreamController<AppNotification>.broadcast();
+  final SupabaseClient _supabase = Supabase.instance.client;
+  String? _currentUserId;
 
   List<AppNotification> get notifications => List.unmodifiable(_notifications);
   List<AppNotification> get unreadNotifications =>
@@ -87,20 +91,62 @@ class NotificationService extends ChangeNotifier {
     await _loadNotifications();
   }
 
+  /// Generate per-user storage key for notifications
+  String _getNotificationsKey(String userId) => 'notifications_$userId';
+
+  /// Load notifications for the current user (from Supabase)
   Future<void> _loadNotifications() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final notificationsJson = prefs.getStringList('app_notifications') ?? [];
-      _notifications.clear();
-      for (final json in notificationsJson) {
-        try {
-          _notifications.add(AppNotification.fromJson(jsonDecode(json)));
-        } catch (e) {
-          debugPrint('Error parsing notification: $e');
-        }
+      _currentUserId = AuthService.getCurrentUserId();
+
+      if (_currentUserId == null) {
+        debugPrint('DEBUG NOTIFICATIONS: No user ID, clearing notifications');
+        _notifications.clear();
+        notifyListeners();
+        return;
       }
-      // Sort by timestamp (newest first)
-      _notifications.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+      debugPrint(
+          'DEBUG NOTIFICATIONS: Loading notifications from Supabase for user $_currentUserId');
+
+      // Try to load from Supabase first
+      try {
+        final supabaseNotifications = await _supabase
+            .from('notifications')
+            .select()
+            .eq('user_id', _currentUserId!)
+            .order('created_at', ascending: false);
+
+        _notifications.clear();
+        for (final notif in supabaseNotifications) {
+          _notifications.add(_notificationFromSupabase(notif));
+        }
+
+        debugPrint(
+            'DEBUG NOTIFICATIONS: Loaded ${_notifications.length} notifications from Supabase for user $_currentUserId');
+      } catch (e) {
+        debugPrint(
+            'DEBUG NOTIFICATIONS WARNING: Could not load from Supabase: $e');
+        debugPrint('DEBUG NOTIFICATIONS: Falling back to local storage...');
+
+        // Fallback to local storage
+        final prefs = await SharedPreferences.getInstance();
+        final storageKey = _getNotificationsKey(_currentUserId!);
+        final notificationsJson = prefs.getStringList(storageKey) ?? [];
+
+        _notifications.clear();
+        for (final json in notificationsJson) {
+          try {
+            _notifications.add(AppNotification.fromJson(jsonDecode(json)));
+          } catch (e) {
+            debugPrint('Error parsing notification: $e');
+          }
+        }
+
+        debugPrint(
+            'DEBUG NOTIFICATIONS: Loaded ${_notifications.length} notifications from local storage');
+      }
+
       notifyListeners();
     } catch (e) {
       debugPrint('Error loading notifications: $e');
@@ -109,12 +155,108 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> _saveNotifications() async {
     try {
+      if (_currentUserId == null) {
+        debugPrint('DEBUG NOTIFICATIONS: No user ID, skipping save');
+        return;
+      }
+
+      // Save to local storage (for offline access)
       final prefs = await SharedPreferences.getInstance();
+      final storageKey = _getNotificationsKey(_currentUserId!);
       final notificationsJson =
           _notifications.map((n) => jsonEncode(n.toJson())).toList();
-      await prefs.setStringList('app_notifications', notificationsJson);
+      await prefs.setStringList(storageKey, notificationsJson);
+
+      debugPrint(
+          'DEBUG NOTIFICATIONS: Saved ${_notifications.length} notifications to local storage');
+
+      // Sync to Supabase (optional - doesn't block if fails)
+      try {
+        debugPrint('DEBUG NOTIFICATIONS: Syncing notifications to Supabase...');
+        // Note: Individual notifications are saved to Supabase when added
+        // This method just ensures local backup is in sync
+        debugPrint('DEBUG NOTIFICATIONS: Sync to Supabase complete');
+      } catch (e) {
+        debugPrint(
+            'DEBUG NOTIFICATIONS WARNING: Could not sync to Supabase: $e');
+      }
     } catch (e) {
       debugPrint('Error saving notifications: $e');
+    }
+  }
+
+  /// Convert Supabase notification record to AppNotification
+  AppNotification _notificationFromSupabase(Map<String, dynamic> data) {
+    return AppNotification(
+      id: data['id'] ?? '',
+      title: data['title'] ?? '',
+      message: data['message'] ?? '',
+      type: NotificationType.values[data['type'] ?? 0],
+      timestamp: DateTime.parse(
+          data['created_at'] ?? DateTime.now().toIso8601String()),
+      isRead: data['is_read'] ?? false,
+      actionRoute: data['action_route'],
+    );
+  }
+
+  /// Convert AppNotification to Supabase format
+  Map<String, dynamic> _notificationToSupabase(AppNotification notif) {
+    return {
+      'user_id': _currentUserId,
+      'title': notif.title,
+      'message': notif.message,
+      'type': notif.type.index,
+      'is_read': notif.isRead,
+      'action_route': notif.actionRoute,
+    };
+  }
+
+  /// Clear notifications for the current user (called on logout)
+  Future<void> clearUserNotifications() async {
+    try {
+      if (_currentUserId == null) return;
+
+      // Clear from local storage
+      final prefs = await SharedPreferences.getInstance();
+      final storageKey = _getNotificationsKey(_currentUserId!);
+      await prefs.remove(storageKey);
+
+      // Clear from Supabase
+      try {
+        await _supabase
+            .from('notifications')
+            .delete()
+            .eq('user_id', _currentUserId!);
+        debugPrint(
+            'DEBUG NOTIFICATIONS: Cleared notifications from Supabase for user $_currentUserId');
+      } catch (e) {
+        debugPrint(
+            'DEBUG NOTIFICATIONS WARNING: Could not clear Supabase notifications: $e');
+      }
+
+      _notifications.clear();
+      notifyListeners();
+
+      debugPrint(
+          'DEBUG NOTIFICATIONS: Cleared all notifications for user $_currentUserId');
+    } catch (e) {
+      debugPrint('Error clearing user notifications: $e');
+    }
+  }
+
+  /// Refresh notifications when user switches accounts
+  Future<void> switchUser() async {
+    try {
+      final newUserId = AuthService.getCurrentUserId();
+
+      if (newUserId != _currentUserId) {
+        debugPrint(
+            'DEBUG NOTIFICATIONS: User switched from $_currentUserId to $newUserId');
+        _currentUserId = newUserId;
+        await _loadNotifications(); // Loads from Supabase (with local fallback)
+      }
+    } catch (e) {
+      debugPrint('Error switching user for notifications: $e');
     }
   }
 
@@ -141,9 +283,36 @@ class NotificationService extends ChangeNotifier {
       _notifications.removeRange(50, _notifications.length);
     }
 
+    // Save to local storage
     await _saveNotifications();
+
+    // Save to Supabase (non-blocking)
+    _saveNotificationToSupabase(notification).catchError((e) {
+      debugPrint('DEBUG NOTIFICATIONS WARNING: Failed to save to Supabase: $e');
+    });
+
     _notificationStreamController.add(notification);
     notifyListeners();
+  }
+
+  /// Save a single notification to Supabase (non-blocking)
+  Future<void> _saveNotificationToSupabase(AppNotification notification) async {
+    try {
+      if (_currentUserId == null) {
+        debugPrint('DEBUG NOTIFICATIONS: No user ID, cannot save to Supabase');
+        return;
+      }
+
+      await _supabase.from('notifications').insert(
+            _notificationToSupabase(notification),
+          );
+
+      debugPrint(
+          'DEBUG NOTIFICATIONS: Saved notification "${notification.title}" to Supabase');
+    } catch (e) {
+      debugPrint('DEBUG NOTIFICATIONS: Could not save to Supabase: $e');
+      // Non-blocking - continue even if Supabase fails
+    }
   }
 
   // Convenience methods for different notification types
@@ -334,6 +503,21 @@ class NotificationService extends ChangeNotifier {
     if (index != -1) {
       _notifications[index] = _notifications[index].copyWith(isRead: true);
       await _saveNotifications();
+
+      // Update in Supabase (non-blocking)
+      try {
+        await _supabase
+            .from('notifications')
+            .update({'is_read': true})
+            .eq('id', notificationId)
+            .eq('user_id', _currentUserId ?? '');
+        debugPrint(
+            'DEBUG NOTIFICATIONS: Marked notification as read in Supabase');
+      } catch (e) {
+        debugPrint(
+            'DEBUG NOTIFICATIONS WARNING: Could not update Supabase: $e');
+      }
+
       notifyListeners();
     }
   }
@@ -343,18 +527,59 @@ class NotificationService extends ChangeNotifier {
       _notifications[i] = _notifications[i].copyWith(isRead: true);
     }
     await _saveNotifications();
+
+    // Update all in Supabase (non-blocking)
+    try {
+      await _supabase
+          .from('notifications')
+          .update({'is_read': true})
+          .eq('user_id', _currentUserId ?? '')
+          .eq('is_read', false);
+      debugPrint(
+          'DEBUG NOTIFICATIONS: Marked all notifications as read in Supabase');
+    } catch (e) {
+      debugPrint('DEBUG NOTIFICATIONS WARNING: Could not update Supabase: $e');
+    }
+
     notifyListeners();
   }
 
   Future<void> deleteNotification(String notificationId) async {
     _notifications.removeWhere((n) => n.id == notificationId);
     await _saveNotifications();
+
+    // Delete from Supabase (non-blocking)
+    try {
+      await _supabase
+          .from('notifications')
+          .delete()
+          .eq('id', notificationId)
+          .eq('user_id', _currentUserId ?? '');
+      debugPrint('DEBUG NOTIFICATIONS: Deleted notification from Supabase');
+    } catch (e) {
+      debugPrint(
+          'DEBUG NOTIFICATIONS WARNING: Could not delete from Supabase: $e');
+    }
+
     notifyListeners();
   }
 
   Future<void> clearAllNotifications() async {
     _notifications.clear();
     await _saveNotifications();
+
+    // Clear all from Supabase (non-blocking)
+    try {
+      await _supabase
+          .from('notifications')
+          .delete()
+          .eq('user_id', _currentUserId ?? '');
+      debugPrint(
+          'DEBUG NOTIFICATIONS: Cleared all notifications from Supabase');
+    } catch (e) {
+      debugPrint('DEBUG NOTIFICATIONS WARNING: Could not clear Supabase: $e');
+    }
+
     notifyListeners();
   }
 

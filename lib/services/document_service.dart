@@ -284,94 +284,122 @@ class DocumentService {
     }
   }
 
-  /// Get user documents with folder hierarchy
+  /// Get user documents with folder hierarchy (with retry logic)
   static Future<List<Map<String, dynamic>>> getUserDocumentsWithFolders(
-      {String? folderId}) async {
-    try {
-      final userId = AuthService.getCurrentUserId();
-      if (userId == null) {
-        print('DEBUG LOAD: No authenticated user');
-        return [];
-      }
-
-      print(
-          'DEBUG LOAD: Fetching documents for user: $userId, folderId: $folderId');
-
-      var query =
-          _supabase.from('business_documents').select().eq('user_id', userId);
-
-      if (folderId != null) {
-        query = query.eq('folder_id', folderId);
-      } else {
-        query = query.filter('folder_id', 'is', null);
-      }
-
-      final documents = await query.order('uploaded_at', ascending: false);
-      print('DEBUG LOAD: Retrieved ${documents.length} documents');
-
-      for (var doc in documents) {
-        print(
-            'DEBUG LOAD: Doc ID: ${doc['id']}, Name: ${doc['file_name']}, StoragePath: ${doc['storage_path']}');
-      }
-
-      return List<Map<String, dynamic>>.from(documents);
-    } catch (e) {
-      print('DEBUG LOAD: ❌ Error fetching documents from database: $e');
-      rethrow;
-    }
-  }
-
-  /// Get ALL user documents from all folders (for feedback linking)
-  static Future<List<Map<String, dynamic>>> getAllUserDocuments() async {
-    try {
-      final userId = AuthService.getCurrentUserId();
-      if (userId == null) {
-        print('DEBUG LOAD: No authenticated user');
-        return [];
-      }
-
-      // Get all documents for this user, regardless of folder
-      final documents = await _supabase
-          .from('business_documents')
-          .select()
-          .eq('user_id', userId)
-          .order('uploaded_at', ascending: false);
-
-      print(
-          'DEBUG LOAD: Retrieved ${documents.length} total documents (all folders)');
-
-      // Get folder names for each document
-      final List<Map<String, dynamic>> docsWithFolders = [];
-
-      for (var doc in documents) {
-        final folderId = doc['folder_id'];
-        String folderName = 'Root';
-
-        if (folderId != null) {
-          try {
-            final folder = await _supabase
-                .from('document_folders')
-                .select('name')
-                .eq('id', folderId)
-                .maybeSingle();
-
-            if (folder != null) {
-              folderName = folder['name'] ?? 'Root';
-            }
-          } catch (e) {
-            print('Error fetching folder name: $e');
-          }
+      {String? folderId, int maxRetries = 3}) async {
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final userId = AuthService.getCurrentUserId();
+        if (userId == null) {
+          print('DEBUG LOAD: No authenticated user');
+          return [];
         }
 
-        doc['folder_name'] = folderName;
-        docsWithFolders.add(doc);
-      }
+        print(
+            'DEBUG LOAD: Fetching documents for user: $userId, folderId: $folderId (attempt ${attempt + 1}/$maxRetries)');
 
-      return docsWithFolders;
-    } catch (e) {
-      print('DEBUG LOAD: ❌ Error fetching all documents: $e');
-      return [];
+        var query =
+            _supabase.from('business_documents').select().eq('user_id', userId);
+
+        if (folderId != null) {
+          query = query.eq('folder_id', folderId);
+        } else {
+          query = query.filter('folder_id', 'is', null);
+        }
+
+        final documents = await query.order('uploaded_at', ascending: false);
+        print('DEBUG LOAD: Retrieved ${documents.length} documents');
+
+        for (var doc in documents) {
+          print(
+              'DEBUG LOAD: Doc ID: ${doc['id']}, Name: ${doc['file_name']}, StoragePath: ${doc['storage_path']}');
+        }
+
+        return List<Map<String, dynamic>>.from(documents);
+      } catch (e) {
+        print(
+            'DEBUG LOAD: ❌ Error fetching documents (attempt ${attempt + 1}): $e');
+
+        // Retry with exponential backoff
+        if (attempt < maxRetries - 1) {
+          final delayMs = 500 * (attempt + 1);
+          print('DEBUG LOAD: Retrying in ${delayMs}ms...');
+          await Future.delayed(Duration(milliseconds: delayMs));
+        } else {
+          print('DEBUG LOAD: All retry attempts failed');
+          return [];
+        }
+      }
     }
+
+    return [];
+  }
+
+  /// Get ALL user documents from all folders (for feedback linking) - with retry logic
+  static Future<List<Map<String, dynamic>>> getAllUserDocuments(
+      {int maxRetries = 3}) async {
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final userId = AuthService.getCurrentUserId();
+        if (userId == null) {
+          print('DEBUG LOAD: No authenticated user');
+          return [];
+        }
+
+        // Get all documents for this user, regardless of folder
+        final documents = await _supabase
+            .from('business_documents')
+            .select()
+            .eq('user_id', userId)
+            .order('uploaded_at', ascending: false);
+
+        print(
+            'DEBUG LOAD: Retrieved ${documents.length} total documents (all folders)');
+
+        // Get folder names for each document
+        final List<Map<String, dynamic>> docsWithFolders = [];
+
+        for (var doc in documents) {
+          final folderId = doc['folder_id'];
+          String folderName = 'Root';
+
+          if (folderId != null) {
+            try {
+              final folder = await _supabase
+                  .from('document_folders')
+                  .select('name')
+                  .eq('id', folderId)
+                  .maybeSingle();
+
+              if (folder != null) {
+                folderName = folder['name'] ?? 'Root';
+              }
+            } catch (e) {
+              print('Error fetching folder name: $e');
+            }
+          }
+
+          doc['folder_name'] = folderName;
+          docsWithFolders.add(doc);
+        }
+
+        return docsWithFolders;
+      } catch (e) {
+        print(
+            'DEBUG LOAD: ❌ Error fetching all documents (attempt ${attempt + 1}): $e');
+
+        if (attempt < maxRetries - 1) {
+          final delayMs = 500 * (attempt + 1);
+          print('DEBUG LOAD: Retrying in ${delayMs}ms...');
+          await Future.delayed(Duration(milliseconds: delayMs));
+        } else {
+          print('DEBUG LOAD: All retry attempts failed');
+          return [];
+        }
+      }
+    }
+
+    return [];
   }
 
   /// Move document to folder

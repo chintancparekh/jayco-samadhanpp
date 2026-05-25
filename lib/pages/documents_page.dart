@@ -15,6 +15,7 @@ import '../services/notification_service.dart';
 import '../services/permission_service.dart';
 import '../services/folder_service.dart';
 import '../services/pdf_conversion_service.dart';
+import '../services/connectivity_service.dart';
 import '../theme/app_theme.dart';
 import 'feedback_tab.dart';
 
@@ -71,12 +72,51 @@ class _DocumentsPageState extends State<DocumentsPage>
   Future<void> _loadDocuments() async {
     try {
       setState(() => _isLoading = true);
+
+      // Check connectivity before attempting to load
+      print('DEBUG LOAD: Checking connectivity...');
+      final hasConnection = await ConnectivityService.hasInternetConnection();
+
+      if (!hasConnection) {
+        print('ERROR LOAD: No internet connection');
+        if (mounted) {
+          setState(() => _isLoading = false);
+          _showErrorMessage(
+            'No internet connection.\n\nPlease check your network and try again.',
+            duration: const Duration(seconds: 5),
+          );
+        }
+        return;
+      }
+
+      // Check Supabase connection
+      print('DEBUG LOAD: Testing Supabase connection...');
+      final supabaseOk =
+          await ConnectivityService.testSupabaseConnection(maxRetries: 2);
+
+      if (!supabaseOk) {
+        print('ERROR LOAD: Supabase connection failed');
+        if (mounted) {
+          setState(() => _isLoading = false);
+          _showErrorMessage(
+            'Unable to connect to server.\n\nPlease check your connection and try again.',
+            duration: const Duration(seconds: 5),
+          );
+        }
+        return;
+      }
+
+      // Load documents and folders
+      print('DEBUG LOAD: Loading documents and folders...');
       final docs = await DocumentService.getUserDocumentsWithFolders(
         folderId: selectedFolderId,
+        maxRetries: 3,
       );
       final folders = await FolderService.getUserFolders(
         parentFolderId: selectedFolderId,
+        maxRetries: 3,
       );
+
       if (mounted) {
         setState(() {
           uploadedDocuments = docs;
@@ -85,11 +125,18 @@ class _DocumentsPageState extends State<DocumentsPage>
         });
         // Start fade-in animation
         _fadeAnimationController.forward(from: 0.0);
+
+        print(
+            'DEBUG LOAD: ✓ Loaded ${docs.length} documents and ${folders.length} folders');
       }
     } catch (e) {
-      print('Error loading documents: $e');
+      print('ERROR LOAD: Exception during load: $e');
       if (mounted) {
         setState(() => _isLoading = false);
+        _showErrorMessage(
+          'Error loading data: ${e.toString()}\n\nPlease try again.',
+          duration: const Duration(seconds: 5),
+        );
       }
     }
   }
@@ -97,14 +144,31 @@ class _DocumentsPageState extends State<DocumentsPage>
   Future<void> _loadAllDocuments() async {
     try {
       setState(() => _isLoading = true);
+
+      // Check connectivity
+      final hasConnection = await ConnectivityService.hasInternetConnection();
+      if (!hasConnection) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+          _showErrorMessage(
+            'No internet connection',
+            duration: const Duration(seconds: 3),
+          );
+        }
+        return;
+      }
+
       // Load documents from current folder
       final docs = await DocumentService.getUserDocumentsWithFolders(
         folderId: selectedFolderId,
+        maxRetries: 3,
       );
       // Load subfolders
       final folders = await FolderService.getUserFolders(
         parentFolderId: selectedFolderId,
+        maxRetries: 3,
       );
+
       if (mounted) {
         setState(() {
           uploadedDocuments = docs;
@@ -115,9 +179,10 @@ class _DocumentsPageState extends State<DocumentsPage>
         _fadeAnimationController.forward(from: 0.0);
       }
     } catch (e) {
-      print('Error loading documents: $e');
+      print('ERROR LOAD: Exception during reload: $e');
       if (mounted) {
         setState(() => _isLoading = false);
+        _showErrorMessage('Failed to reload data');
       }
     }
   }
@@ -2970,13 +3035,14 @@ class _DocumentsPageState extends State<DocumentsPage>
     );
   }
 
-  void _showSuccessMessage(String message) {
+  void _showSuccessMessage(String message, {Duration? duration}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: Colors.green[600],
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        duration: duration ?? const Duration(seconds: 3),
       ),
     );
   }
@@ -2992,13 +3058,14 @@ class _DocumentsPageState extends State<DocumentsPage>
     );
   }
 
-  void _showErrorMessage(String message) {
+  void _showErrorMessage(String message, {Duration? duration}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: Colors.red[600],
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        duration: duration ?? const Duration(seconds: 3),
       ),
     );
   }

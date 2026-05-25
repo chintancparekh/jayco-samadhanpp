@@ -63,57 +63,98 @@ class FolderService {
     }
   }
 
-  /// Get all folders for current user
+  /// Get all folders for current user (with retry logic)
   static Future<List<Map<String, dynamic>>> getUserFolders({
     String? parentFolderId,
+    int maxRetries = 3,
   }) async {
-    try {
-      final userId = AuthService.getCurrentUserId();
-      if (userId == null) return [];
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final userId = AuthService.getCurrentUserId();
+        if (userId == null) {
+          print('DEBUG FOLDERS: No authenticated user');
+          return [];
+        }
 
-      var query =
-          _supabase.from('document_folders').select().eq('user_id', userId);
+        print(
+            'DEBUG FOLDERS: Fetching folders (attempt ${attempt + 1}/$maxRetries)');
 
-      if (parentFolderId != null) {
-        query = query.eq('parent_folder_id', parentFolderId);
-      } else {
-        query = query.filter('parent_folder_id', 'is', null);
+        var query =
+            _supabase.from('document_folders').select().eq('user_id', userId);
+
+        if (parentFolderId != null) {
+          query = query.eq('parent_folder_id', parentFolderId);
+        } else {
+          query = query.filter('parent_folder_id', 'is', null);
+        }
+
+        final folders = await query.order('name', ascending: true);
+        print('DEBUG FOLDERS: Retrieved ${folders.length} folders');
+        return List<Map<String, dynamic>>.from(folders);
+      } catch (e) {
+        print(
+            'DEBUG FOLDERS: ❌ Error fetching folders (attempt ${attempt + 1}): $e');
+
+        if (attempt < maxRetries - 1) {
+          final delayMs = 500 * (attempt + 1);
+          print('DEBUG FOLDERS: Retrying in ${delayMs}ms...');
+          await Future.delayed(Duration(milliseconds: delayMs));
+        } else {
+          print('DEBUG FOLDERS: All retry attempts failed');
+          return [];
+        }
       }
-
-      final folders = await query.order('name', ascending: true);
-      return List<Map<String, dynamic>>.from(folders);
-    } catch (e) {
-      print('Error fetching folders: $e');
-      return [];
     }
+
+    return [];
   }
 
-  /// Get all folders for current user (flat list, all levels)
+  /// Get all folders for current user (flat list, all levels) - with retry logic
   /// Used for move document dialog to show ALL available folders
-  static Future<List<Map<String, dynamic>>> getAllUserFolders() async {
-    try {
-      final userId = AuthService.getCurrentUserId();
-      if (userId == null) return [];
+  static Future<List<Map<String, dynamic>>> getAllUserFolders(
+      {int maxRetries = 3}) async {
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final userId = AuthService.getCurrentUserId();
+        if (userId == null) {
+          print('DEBUG FOLDERS: No authenticated user');
+          return [];
+        }
 
-      // Get ALL folders for this user, regardless of parent
-      final folders = await _supabase
-          .from('document_folders')
-          .select()
-          .eq('user_id', userId)
-          .order('name', ascending: true);
-
-      print(
-          'DEBUG FOLDERS: Retrieved ${folders.length} total folders for user: $userId');
-      for (var folder in folders) {
         print(
-            'DEBUG FOLDERS: Folder - ID: ${folder['id']}, Name: ${folder['name']}, Parent: ${folder['parent_folder_id']}');
-      }
+            'DEBUG FOLDERS: Fetching all folders (attempt ${attempt + 1}/$maxRetries)');
 
-      return List<Map<String, dynamic>>.from(folders);
-    } catch (e) {
-      print('Error fetching all folders: $e');
-      return [];
+        // Get ALL folders for this user, regardless of parent
+        final folders = await _supabase
+            .from('document_folders')
+            .select()
+            .eq('user_id', userId)
+            .order('name', ascending: true);
+
+        print(
+            'DEBUG FOLDERS: Retrieved ${folders.length} total folders for user: $userId');
+        for (var folder in folders) {
+          print(
+              'DEBUG FOLDERS: Folder - ID: ${folder['id']}, Name: ${folder['name']}, Parent: ${folder['parent_folder_id']}');
+        }
+
+        return List<Map<String, dynamic>>.from(folders);
+      } catch (e) {
+        print(
+            'DEBUG FOLDERS: ❌ Error fetching all folders (attempt ${attempt + 1}): $e');
+
+        if (attempt < maxRetries - 1) {
+          final delayMs = 500 * (attempt + 1);
+          print('DEBUG FOLDERS: Retrying in ${delayMs}ms...');
+          await Future.delayed(Duration(milliseconds: delayMs));
+        } else {
+          print('DEBUG FOLDERS: All retry attempts failed');
+          return [];
+        }
+      }
     }
+
+    return [];
   }
 
   /// Get folder hierarchy as a tree structure

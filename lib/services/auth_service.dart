@@ -2,6 +2,9 @@ import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show Supabase, SupabaseClient;
+import 'notification_service.dart';
+import 'activity_service.dart';
+import 'preferences_service.dart';
 
 class AuthResponse {
   final fb.User? user;
@@ -31,34 +34,27 @@ class AuthService {
 
       if (firebaseUser != null) {
         print('DEBUG AUTH INIT: Found Firebase user: ${firebaseUser.email}');
-        print('DEBUG AUTH INIT: Restoring Supabase session...');
+        print('DEBUG AUTH INIT: Syncing with Supabase...');
+
         // Try to sync with Supabase if user is logged in via Firebase
         try {
-          final supabaseUser = _supabase.auth.currentUser;
-          if (supabaseUser == null) {
-            print(
-                'DEBUG AUTH INIT: ⚠️ Supabase session missing, attempting to restore...');
-            // Get credentials from SharedPreferences if available
-            final prefs = await SharedPreferences.getInstance();
-            final savedEmail = prefs.getString('user_email');
-            final savedPassword = prefs.getString('user_password');
+          // Get saved credentials from SharedPreferences
+          final prefs = await SharedPreferences.getInstance();
+          final savedEmail = prefs.getString('user_email');
+          final savedPassword = prefs.getString('user_password');
 
-            if (savedEmail != null && savedPassword != null) {
-              print(
-                  'DEBUG AUTH INIT: Found saved credentials, signing into Supabase...');
-              await _supabase.auth.signInWithPassword(
-                email: savedEmail,
-                password: savedPassword,
-              );
-              print('DEBUG AUTH INIT: ✓ Supabase session restored');
-            } else {
-              print('DEBUG AUTH INIT: No saved credentials found');
-            }
+          if (savedEmail != null && savedPassword != null) {
+            // Try to restore Supabase session with saved credentials
+            await _syncSupabaseSession(
+                email: savedEmail, password: savedPassword);
+            print('DEBUG AUTH INIT: ✓ Supabase session restored');
           } else {
-            print('DEBUG AUTH INIT: ✓ Supabase session exists');
+            print('DEBUG AUTH INIT: No saved credentials for Supabase sync');
           }
-        } catch (e) {
-          print('DEBUG AUTH INIT ERROR (non-critical): $e');
+        } catch (syncError) {
+          print(
+              'DEBUG AUTH INIT WARNING (non-critical): Supabase sync failed: $syncError');
+          print('DEBUG AUTH INIT: App will continue with Firebase auth');
         }
       } else {
         print('DEBUG AUTH INIT: No Firebase user found');
@@ -151,6 +147,20 @@ class AuthService {
           gstNumber: gstNumber,
         );
 
+        // Notify services about new account to initialize account-specific data
+        try {
+          print('DEBUG SIGNUP: Notifying services about new account...');
+          await NotificationService().switchUser();
+          await ActivityService.onUserSwitch();
+
+          // Load preferences for new account (Supabase auto-creates default row via trigger)
+          await PreferencesService().loadFromSupabase();
+          print(
+              'DEBUG SIGNUP: ✓ Preferences initialized for multi-device sync');
+        } catch (e) {
+          print('DEBUG SIGNUP WARNING: Failed to initialize services: $e');
+        }
+
         print('DEBUG SIGNUP: User created successfully with ID: ${user.uid}');
       }
 
@@ -219,6 +229,23 @@ class AuthService {
       // Keep Supabase session aligned with Firebase login.
       await _syncSupabaseSession(email: email, password: password);
 
+      // Notify services about account switch to refresh account-specific data
+      try {
+        print('DEBUG LOGIN: Notifying services about account switch...');
+        await NotificationService().switchUser();
+        await ActivityService.onUserSwitch();
+
+        // Load multi-device data for this user (non-blocking, runs in background)
+        await PreferencesService().loadFromSupabase();
+        print('DEBUG LOGIN: ✓ Preferences loaded for multi-device sync');
+
+        // Log login activity with device info
+        await ActivityService.logLoginActivity(email: email);
+        print('DEBUG LOGIN: ✓ Login activity logged with device info');
+      } catch (e) {
+        print('DEBUG LOGIN WARNING: Failed to refresh services: $e');
+      }
+
       print(
           'DEBUG LOGIN: ✓ Signed in successfully! Firebase UID: ${userCredential.user?.uid}');
       return AuthResponse(user: userCredential.user);
@@ -237,6 +264,19 @@ class AuthService {
         );
         if (migrated != null) {
           print('DEBUG LOGIN: ✓ Migration successful!');
+          // Notify services about account switch to refresh account-specific data
+          try {
+            print(
+                'DEBUG LOGIN: Notifying services about account switch (after migration)...');
+            await NotificationService().switchUser();
+            await ActivityService.onUserSwitch();
+
+            // Load multi-device data after migration
+            await PreferencesService().loadFromSupabase();
+            print('DEBUG LOGIN: ✓ Preferences loaded after migration');
+          } catch (e) {
+            print('DEBUG LOGIN WARNING: Failed to refresh services: $e');
+          }
           return AuthResponse(user: migrated);
         }
 
@@ -275,6 +315,40 @@ class AuthService {
   // Sign out
   static Future<void> signOut() async {
     try {
+      print('DEBUG LOGOUT: Signing out user...');
+
+      // Log logout activity with device info BEFORE signing out
+      try {
+        final userEmail = _auth.currentUser?.email ?? 'unknown@email.com';
+        await ActivityService.logLogoutActivity(email: userEmail);
+        print('DEBUG LOGOUT: ✓ Logout activity logged with device info');
+      } catch (e) {
+        print('DEBUG LOGOUT WARNING: Failed to log logout activity: $e');
+      }
+
+      // Clear account-specific data from services BEFORE signing out
+      try {
+        print('DEBUG LOGOUT: Clearing notifications for current user...');
+        await NotificationService().clearUserNotifications();
+      } catch (e) {
+        print('DEBUG LOGOUT WARNING: Failed to clear notifications: $e');
+      }
+
+      try {
+        print('DEBUG LOGOUT: Clearing activity stream...');
+        await ActivityService.clearActivityStream();
+      } catch (e) {
+        print('DEBUG LOGOUT WARNING: Failed to clear activities: $e');
+      }
+
+      try {
+        print('DEBUG LOGOUT: Clearing preferences...');
+        await PreferencesService().clearPreferences();
+      } catch (e) {
+        print('DEBUG LOGOUT WARNING: Failed to clear preferences: $e');
+      }
+
+      // Now sign out from auth providers
       await _auth.signOut();
       await _supabase.auth.signOut();
 
@@ -283,7 +357,8 @@ class AuthService {
       await prefs.remove('user_email');
       await prefs.remove('user_password');
 
-      print('DEBUG LOGOUT: ✓ Signed out successfully');
+      print(
+          'DEBUG LOGOUT: ✓ Signed out successfully and cleared all user data');
     } catch (e) {
       print('DEBUG LOGOUT ERROR: $e');
     }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'dart:convert';
 import '../services/activity_service.dart';
 import '../theme/app_theme.dart';
 
@@ -68,6 +69,8 @@ class _ActivityNotificationCenterState
       'picture_as_pdf': Icons.picture_as_pdf,
       'feedback': Icons.feedback_outlined,
       'info_outline': Icons.info_outline,
+      'login': Icons.login_outlined,
+      'logout': Icons.logout_outlined,
     };
     return iconMap[iconName] ?? Icons.info_outline;
   }
@@ -138,48 +141,272 @@ class _ActivityNotificationCenterState
                 final timestamp =
                     DateTime.parse(activity['created_at'] as String);
                 final timeAgo = _getTimeAgo(timestamp);
+                final actionType = activity['action_type'].toString();
+
+                // Parse metadata - handle both string and map formats
+                Map<String, dynamic>? metadata;
+                final rawMetadata = activity['metadata'];
+                if (rawMetadata != null) {
+                  if (rawMetadata is String) {
+                    try {
+                      metadata =
+                          jsonDecode(rawMetadata) as Map<String, dynamic>;
+                    } catch (e) {
+                      print('Failed to parse metadata: $e');
+                      metadata = null;
+                    }
+                  } else if (rawMetadata is Map<String, dynamic>) {
+                    metadata = rawMetadata;
+                  }
+                }
+
+                final isLoginLogout = actionType == 'account_login' ||
+                    actionType == 'account_logout';
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10)),
-                  child: ListTile(
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: _getActivityColorValue(
-                                activity['action_type'].toString())
-                            .withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    onTap: isLoginLogout
+                        ? () {
+                            // Show device details in a dialog for login/logout
+                            _showActivityDetails(
+                                context, activity, actionType, metadata);
+                          }
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: _getActivityColorValue(actionType)
+                                      .withOpacity(0.15),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  _getActivityIconData(actionType),
+                                  color: _getActivityColorValue(actionType),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      activity['action_description'] ??
+                                          'Activity',
+                                      style: GoogleFonts.inter(
+                                          fontWeight: FontWeight.w600),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      timeAgo,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        color: Colors.grey[600],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (isLoginLogout)
+                                Icon(
+                                  Icons.chevron_right,
+                                  color: Colors.grey[400],
+                                ),
+                            ],
+                          ),
+                          // Show device info for login/logout
+                          if (isLoginLogout && metadata != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12, left: 44),
+                              child: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey[100],
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.devices,
+                                      size: 14,
+                                      color: Colors.grey[600],
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        '${metadata['device_type'] ?? 'Unknown'} • ${metadata['os'] ?? 'Unknown'}',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          color: Colors.grey[600],
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
-                      child: Icon(
-                        _getActivityIconData(
-                            activity['action_type'].toString()),
-                        color: _getActivityColorValue(
-                            activity['action_type'].toString()),
-                      ),
-                    ),
-                    title: Text(
-                      activity['action_description'] ?? 'Activity',
-                      style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      timeAgo,
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        color: Colors.grey[600],
-                      ),
-                    ),
-                    trailing: Icon(
-                      Icons.chevron_right,
-                      color: Colors.grey[400],
                     ),
                   ),
                 );
               },
             ),
+    );
+  }
+
+  void _showActivityDetails(
+    BuildContext context,
+    Map<String, dynamic> activity,
+    String actionType,
+    Map<String, dynamic>? metadata,
+  ) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: _getActivityColorValue(actionType).withOpacity(0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                _getActivityIconData(actionType),
+                color: _getActivityColorValue(actionType),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                actionType == 'account_login'
+                    ? 'Login Details'
+                    : 'Logout Details',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                activity['action_description'] ?? 'Activity',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (metadata != null) ...[
+                Text(
+                  'Device Information',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey[600],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildDetailRow(
+                  'Device Type',
+                  metadata['device_type'] ?? 'Unknown',
+                  Icons.devices,
+                ),
+                const SizedBox(height: 8),
+                _buildDetailRow(
+                  'Operating System',
+                  metadata['os'] ?? 'Unknown',
+                  Icons.computer,
+                ),
+                if (metadata['email'] != null) ...[
+                  const SizedBox(height: 8),
+                  _buildDetailRow(
+                    'Email',
+                    metadata['email'],
+                    Icons.email,
+                  ),
+                ],
+              ],
+              const SizedBox(height: 12),
+              Text(
+                'Timestamp',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey[600],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _getTimeAgo(DateTime.parse(activity['created_at'] as String)),
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  color: Colors.grey[700],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              'Close',
+              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value, IconData icon) {
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: Colors.grey[500]),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  color: Colors.grey[600],
+                ),
+              ),
+              Text(
+                value,
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.grey[800],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

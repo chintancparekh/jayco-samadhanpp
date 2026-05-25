@@ -14,35 +14,38 @@ import 'services/theme_service.dart';
 import 'services/notification_service.dart';
 import 'services/translation_service.dart';
 import 'services/local_storage_service.dart';
+import 'services/preferences_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize Supabase FIRST (required by document/folder services)
+  // Initialize Supabase FIRST (just client setup, no auth yet)
   try {
+    debugPrint('DEBUG INIT: Initializing Supabase client...');
     await Supabase.initialize(
       url: SupabaseConfig.supabaseUrl,
       anonKey: SupabaseConfig.supabaseAnonKey,
     );
-
-    // Ensure a Supabase session exists for RLS/auth.uid()-based policies.
-    if (Supabase.instance.client.auth.currentSession == null) {
-      await Supabase.instance.client.auth.signInAnonymously();
-    }
+    debugPrint('DEBUG INIT: ✓ Supabase client initialized');
   } catch (e) {
-    debugPrint('Supabase initialization warning: $e');
+    debugPrint('ERROR INIT: Supabase initialization failed: $e');
   }
 
   // Initialize Firebase
   try {
+    debugPrint('DEBUG INIT: Initializing Firebase...');
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    debugPrint('DEBUG INIT: ✓ Firebase initialized');
 
     // Initialize auth and restore sessions on app startup
+    // This will handle Supabase sync after user is authenticated
+    debugPrint('DEBUG INIT: Initializing Auth service...');
     await AuthService.initializeAuth();
+    debugPrint('DEBUG INIT: ✓ Auth service initialized');
   } catch (e) {
-    debugPrint('Firebase initialization warning: $e');
+    debugPrint('ERROR INIT: Firebase initialization failed: $e');
   }
 
   // Initialize non-critical services without blocking app launch.
@@ -53,6 +56,14 @@ Future<void> main() async {
     await LocalStorageService.initialize();
   } catch (e) {
     debugPrint('LocalStorage initialization warning: $e');
+  }
+
+  // Initialize preferences service (local + Supabase sync)
+  try {
+    await PreferencesService().initialize();
+    debugPrint('DEBUG INIT: ✓ Preferences service initialized');
+  } catch (e) {
+    debugPrint('Preferences service initialization warning: $e');
   }
 
   if (!kIsWeb) {

@@ -10,6 +10,7 @@ import '../services/user_preference_service.dart';
 import '../services/permission_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/translated_text.dart';
+import '../widgets/activity_notification_center.dart';
 import 'profile_page.dart';
 import 'login_page.dart';
 
@@ -470,6 +471,27 @@ class _SettingsPageState extends State<SettingsPage> {
                 cardColor: cardColor,
                 textColor: textColor,
                 subtitleColor: subtitleColor,
+              ),
+            ]),
+            const SizedBox(height: 24),
+
+            // Activity Section
+            _buildSectionHeader('Activity', textColor: subtitleColor),
+            const SizedBox(height: 12),
+            _buildSettingsCard(cardColor: cardColor, children: [
+              _buildSettingsTile(
+                icon: Icons.history_outlined,
+                title: 'Activity History',
+                subtitle: 'View your recent activities and actions',
+                textColor: textColor,
+                subtitleColor: subtitleColor,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ActivityNotificationCenter(),
+                    ),
+                  );
+                },
               ),
             ]),
             const SizedBox(height: 24),

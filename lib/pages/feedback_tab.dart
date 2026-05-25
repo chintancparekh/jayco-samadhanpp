@@ -119,13 +119,13 @@ class _FeedbackTabState extends State<FeedbackTab> {
   Future<void> _loadAvailableDocuments() async {
     setState(() => _isLoadingDocuments = true);
     try {
-      // Use the new method that gets ALL documents from ALL folders
-      final docs = await DocumentService.getAllUserDocuments();
+      // Use the new method that gets ALL documents from ALL folders (with retry)
+      final docs = await DocumentService.getAllUserDocuments(maxRetries: 3);
       setState(() => _availableDocuments = docs);
       print(
           'DEBUG FEEDBACK: Loaded ${docs.length} available documents (from all folders)');
     } catch (e) {
-      print('Error loading documents: $e');
+      print('ERROR FEEDBACK: Error loading documents: $e');
     } finally {
       setState(() => _isLoadingDocuments = false);
     }
